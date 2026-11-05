@@ -36,6 +36,7 @@ SIM_MATRIX = [
     "jane@crustdata.com", "throwaway@mailinator.com", "not-an-email", "founder@brand-new-startup.xyz",
 ]
 STAGGER_S = 0.4
+OWN_SEARCH = "own_search"
 
 
 @asynccontextmanager
@@ -264,6 +265,12 @@ async def sandbox(token: str, request: Request) -> HTMLResponse:
     signup = db.find_signup_by_token("sandbox_token", token)
     if signup is None:
         return not_found_page(request, "This sandbox link has expired. Check your latest email for a new one.")
+    if signup.get("starter"):
+        persona = run.persona_of(services(request), signup)
+        return templates.TemplateResponse(request, "sandbox_starter.html", {
+            "token": token, "starter": signup["starter"], "vendor": persona.name, "sample": persona.sample,
+            "activated": bool(signup.get("activated_at")),
+        })
     request_info = signup["request"]
     context = {
         "token": token,
@@ -296,6 +303,24 @@ async def sandbox_pill(token: str, pill_id: str, request: Request) -> dict[str, 
         result["curl"] = snippets.curl(request_info["endpoint"], request_info["body"])
         result["python"] = snippets.python(request_info["endpoint"], request_info["body"])
     return result
+
+
+class StarterRun(BaseModel):
+    pill: str
+
+
+@app.post("/sandbox/{token}/ran")
+async def starter_ran(token: str, payload: StarterRun) -> dict[str, bool]:
+    """The browser did the work, so this costs nothing. It records that they came back for a second run."""
+    signup = db.find_signup_by_token("sandbox_token", token)
+    starter = signup.get("starter") if signup else None
+    if not signup or not starter:
+        raise HTTPException(404, "Unknown sandbox")
+    labels = {OWN_SEARCH: "Their own search", **{p["id"]: p["label"] for p in starter["pills"]}}
+    if payload.pill not in labels:
+        raise HTTPException(404, "Unknown pill")
+    run.mark_activated(signup, labels[payload.pill])
+    return {"ok": True}
 
 
 # ---- Intent ----

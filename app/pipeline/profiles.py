@@ -43,6 +43,11 @@ ROLE_ADDRESSES = {
 HONORIFICS = {"dr", "mr", "mrs", "ms", "prof", "professor"}
 COMPANY_SUFFIX = re.compile(r"[,.(]|\s(?:llc|inc|ltd|pvt|limited|corp|gmbh)\b", re.I)
 
+
+def short_name(company: str) -> str:
+    """People say Acme, not Acme Pvt. Ltd."""
+    return COMPANY_SUFFIX.split(company)[0].strip()
+
 NAME = "basic_profile.name"
 CURRENT = "experience.employment_details.current"
 SEARCH_FIELDS = ["crustdata_person_id", "basic_profile", "social_handles", "metadata.updated_at"]
@@ -186,9 +191,8 @@ async def find(
 
     person = await _match_at(client, ctx, _cond(f"{CURRENT}.company_website_domain", "=", email.domain), parts, email.domain)
     if person is None and company.name:  # Some profiles record a different website for the employer.
-        short_name = COMPANY_SUFFIX.split(company.name)[0].strip()
-        where = _cond(f"{CURRENT}.company_name", "(.)", short_name)
-        person = await _match_at(client, ctx, where, parts, short_name)
+        short = short_name(company.name)
+        person = await _match_at(client, ctx, _cond(f"{CURRENT}.company_name", "(.)", short), parts, short)
     return person or Person(status="not_found"), company
 
 

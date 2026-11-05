@@ -211,6 +211,10 @@ function renderSalesTab(signup) {
     reasons.append(li);
   });
   card.append(reasons);
+  if (brief.angle) {
+    const sources = brief.angle.citations.map((c) => c.citation).join("; ");
+    card.append(el("h4", "", "How to open"), el("p", "", `${brief.angle.claim} (${sources})`));
+  }
   if (brief.fallback) card.append(el("h4", "", "Basic profile only"), el("p", "", `${brief.fallback}. Check the details before acting on this.`));
   if (brief.match_note) card.append(el("h4", "", "Identity"), el("p", "", brief.match_note));
   if (brief.credits_per_month !== null && brief.credits_per_month !== undefined) {

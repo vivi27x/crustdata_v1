@@ -10,6 +10,7 @@ Built at ContextCon 04 (IIT Kanpur; Crustdata x Y Combinator), theme "Services, 
 - Crustdata refused `/person/identify`, so signups give a name and we match it.
 - The profile agent (`profile_agent/`) and the pipeline are connected: `PROFILE_BUILDER=react` runs it through `app/pipeline/react_profiles.py`.
 - A company is a file in `app/personas/`: its services and who signs up. `VENDOR_PERSONA=supabase` is the demo. Crustdata's persona still runs a real first search, but it isn't the demo.
+- The goal is now the time to a first working result. A clear name match skips the agent (about 15 s instead of 2-3 minutes), and the Supabase email carries a starter: SQL our code compiles from Claude's spec, running in real Postgres in the signup's browser at `/sandbox/{token}`.
 - Test on real profiles with `EMAIL_REDIRECT_TO`, so nobody real is emailed.
 - Still needed: a Slack webhook, and a public URL. ngrok fails on the campus network with `ERR_NGROK_8000`.
 
@@ -39,10 +40,10 @@ Built at ContextCon 04 (IIT Kanpur; Crustdata x Y Combinator), theme "Services, 
 2. **Free gates**: malformed email; disposable domain; `+alias` normalisation; repeat inbox; the persona's `own_domains` go to an internal branch; its `competitor_domains` go to the human queue.
 3. **`find`** (`app/pipeline/profiles.py`, 1 credit at most): `POST /company/identify` (free), then `/person/search` for the name at the email's company. Every part of the name, then any part. Accept a partial match only if one person fits; a tie is ambiguous. A personal email needs a typed full name that exactly one person has. `/person/identify` is refused on our keys, so it's never called.
 4. **Gates that need an identity**: repeat `crustdata_person_id` goes to a human; a student headline gets the zero-credit guide. Neither triggers the loop. They run again on whatever the report reveals. Never treat every `.ac.in` address as a student (some judges are IIT Kanpur professors).
-5. **The report is the profile**: with `PROFILE_BUILDER=react`, the loop's `user-profile/v1` report (`app/pipeline/profile_doc.py`) fills the person and gives Claude its evidence. Limit 240 s, from when its turn starts; one agent runs at a time. Reports are cached by email and persona. Any failure falls back to `profiles.deepen`, and is flagged on the signup, the dashboard and the sales brief, with the reason. Company research still runs, because routing needs headcount and open roles as numbers.
+5. **Fast path, or the report**: a match at 0.8 or above skips the agent and runs person enrich, company enrich and job search together (`profiles.deepen`), unless a saved report exists. This isn't a fallback and isn't flagged. With `PROFILE_BUILDER=react`, everyone else gets the loop's `user-profile/v1` report (`app/pipeline/profile_doc.py`), which fills the person and gives Claude its evidence. Limit 240 s, from when its turn starts; one agent runs at a time. Reports are cached by email and persona. Any failure falls back to `profiles.deepen`, and is flagged on the signup, the dashboard and the sales brief, with the reason. Company research still runs, because routing needs headcount and open roles as numbers. `FAST_PATH=false` runs the agent on everyone.
 6. **Decide**: Claude reads the persona and the evidence, and picks one of that persona's segments or `unknown`, with cited reasons and a short opening. Under 0.6 confidence it asks. The model never writes free-form API queries.
 7. **Query**, for segments with a playbook: template plus LLM-proposed values, each snapped with autocomplete (free), limit 10, minimal `fields`. Under 10 results, relax. Never send an empty result. GTM searches the buyer's title across the market first. Builders get a sample of real companies to try the API on. Segments without a playbook skip this and get a tailored message.
-8. **Deliver**: for a company with services, Claude picks up to three, each with a cited reason, and links come from the company's list, never from Claude (`t7_feature_match.html`). For Crustdata: email with Claude's opening, cited reasons, a "wrong guess?" link, 10 results (name, title, company, profile link only) and copy-paste curl and Python using the exact filters; plus `/sandbox/{id}` with 2-3 filter pills that fire the second call.
+8. **Deliver**: for a company with services, Claude picks up to three, each with a cited reason, and links come from the company's list, never from Claude (`t7_feature_match.html`). If the persona has `starter: true`, Claude also fills a spec (table, typed columns, invented rows) and `app/pipeline/starter.py` writes the SQL, or drops the starter if anything can't be made safe; the email still goes. `/sandbox/{token}` runs that same SQL in PGlite in the browser, and nothing generated runs on our server. For Crustdata: email with Claude's opening, cited reasons, a "wrong guess?" link, 10 results (name, title, company, profile link only) and copy-paste curl and Python using the exact filters; plus `/sandbox/{id}` with 2-3 filter pills that fire the second call.
 9. **Route**: a segment with `sales_alert` at a big enough company gets a Slack card (who, how they were matched, why with citations, credit estimate where it applies, freshest signal). Otherwise no sales alert.
 10. **Dashboard**: live log of every call (endpoint, latency, `X-Credits-Used`), email preview, sandbox, Slack card, and each signup's status.
 
@@ -50,13 +51,13 @@ Built at ContextCon 04 (IIT Kanpur; Crustdata x Y Combinator), theme "Services, 
 
 Claude sees a report's work facts only. Namesakes and identity proof stay in the dashboard, GitHub trails stay out of emails, and contact details are masked, because email citations print the cited fact.
 
-"Activated" means the signup made a successful second call (a sandbox pill). Sales briefs are counted separately.
+"Activated" means the signup made a successful second call: a sandbox pill, or their own search in a starter sandbox. Opening the page doesn't count, because mail scanners open links. Sales briefs are counted separately.
 
 ## Crustdata rules
 - Base URL `https://api.crustdata.com`. Every request: `Authorization: Bearer $CRUSTDATA_API_KEY`, `x-api-version: 2025-11-01`, `content-type: application/json`.
 - Indexed endpoints only. Never call the professional-network live endpoints (`/person|company|job/professional_network/.../live`) or `enrich_realtime`: enterprise-only and slow. Web search and fetch (`/web/search/live`, `/web/enrich/live`) are fine.
 - Always pass `fields`; without it enrich returns basic info only. In person search, `experience`, `education` and `skills` each add 0.1 credits per result to filter on and 0.1 to receive (on top of 0.03), so request the minimum.
-- Log `X-Credits-Used` from every response. Per-signup credit caps: student 1, unknown 1, standard 15 (a served signup with a report costs about 12.85). Stop and fall back when a cap would be exceeded.
+- Log `X-Credits-Used` from every response. Per-signup credit caps: student 1, unknown 1, standard 15 (a fast-path signup costs about 3.2; one with a report and a search costs about 12.85). Stop and fall back when a cap would be exceeded.
 - Rate limits (requests/min): company enrich 15; person search, identify, job search 30; web search and fetch 10; autocomplete 300 (confirmed by `/account/endpoints`). Route every call through one throttled client with exponential backoff and jitter; honour `Retry-After`.
 - Cache identify and company-enrich results by domain so demo reruns cost nothing.
 - Empty results cost 0 credits. One malformed email in a sync identify call rejects the whole request, so validate first.
@@ -69,6 +70,8 @@ Claude sees a report's work facts only. Namesakes and identity proof stay in the
 - Result emails contain names, titles, companies and profile links only, never anyone's contact details.
 - Below a confidence threshold, ask (the persona's buttons) instead of guessing.
 - An opening is written before the search runs, and searches only filter on title, industry, country and size. So it never promises specifics or says what the results do, and a vendor with no search never claims to have done anything.
+- A starter's sample rows are invented. No real people, customers or contact details, and the sandbox says it's Postgres in the browser, not a Supabase project. Never print a time saved that we didn't measure.
+- If a signup's company builds what a service does, don't pitch it as a replacement. Pick what surrounds their product.
 - Read real emails before trusting a change. Tests can't catch a claim that reads well and isn't true.
 - Say how each person was matched. On a partial or name-only match, don't state their title, employer or history.
 - Every external failure (Crustdata 4xx/5xx/429, LLM error, email failure) shows in the dashboard log and degrades to a safe path. Nothing crashes mid-demo.

@@ -172,6 +172,16 @@ def decision_block(signup: dict[str, Any]) -> str:
     if decision.get("picks"):
         items = "".join(f"<li><strong>{e(p['service'].replace('_', ' '))}:</strong> {e(p['claim'])}{cited(p)}</li>" for p in decision["picks"])
         html.append(f"<p class='small muted' style='margin-top:14px'>Services it picked, and why:</p><ul class='plain'>{items}</ul>")
+    if decision.get("sales_angle"):
+        html.append(f"<p class='small muted' style='margin-top:14px'>Sales angle:</p><p>{e(decision['sales_angle']['claim'])}{cited(decision['sales_angle'])}</p>")
+    starter = signup.get("starter")
+    if starter:
+        pills = ", ".join(p["label"] for p in starter["pills"])
+        html.append(
+            f"<p class='small muted' style='margin-top:14px'>Starter compiled from Claude's spec: <code>{e(starter['table'])}</code>. "
+            f"Sandbox buttons: {e(pills)}. Activated: {'yes, ' + e(signup.get('activated_pill')) if signup.get('activated_at') else 'not yet'}.</p>"
+            f"<pre style='white-space:pre-wrap;font-size:12px'>{e(starter['sql'])}</pre>"
+        )
     return "".join(html)
 
 

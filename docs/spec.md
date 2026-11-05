@@ -28,7 +28,12 @@ A company is described in `app/personas/`: what it sells, its services and featu
 | investor (stretch) | VC / PE | company taxonomy | person search: founders at fast-growing startups | 10 founders + watcher config |
 
 ## Profile reports
-A ReAct loop researches each signup and writes a `user-profile/v1` report, which is the profile the rest of the pipeline uses. A cheap name search runs first, so repeats and clear students never trigger it. A late, crashed or invalid report falls back to the basic builder. See `app/pipeline/profile_doc.py`.
+A cheap name search runs first, so repeats and clear students stop there. A clear match takes the fast path: person enrich, company enrich and job search run together, in about 15 s overall with Claude. Everyone else gets a ReAct loop, which researches them and writes a `user-profile/v1` report that becomes their profile. A late, crashed or invalid report falls back to the basic builder. See `app/pipeline/profile_doc.py`.
+
+## Starters
+For a company whose persona sets `starter: true`, the email carries code the signup can run. Claude fills in a spec: a table, 2 to 6 typed columns, 5 invented rows and two search phrases. `app/pipeline/starter.py` writes the SQL from it, adding row-level security always, and what each picked service needs: vector gets an embedding column, an HNSW index and a match function; realtime gets the publication line; queues and cron get lines marked as needing a real project.
+
+`/sandbox/{token}` runs the emailed SQL unchanged in PGlite, real Postgres with pgvector in the browser. Three buttons each change one thing, and a click is the second run that marks a signup Activated, for no credits. Sample embeddings are a word hash and are labelled that way. A spec we can't make safe drops the starter, and the email goes without it.
 
 ## Gates (run before any paid call)
 - Malformed email: reject with a friendly message.
@@ -65,6 +70,7 @@ Deterministic and shown with its inputs, for example: searches per month = open 
 | Email with results and curl/Python | Raw vs rounded credit display (just sum `X-Credits-Used`) |
 | Sandbox with 2-3 pills | Error auto-healer and watcher follow-ups (at most a "simulate a stalled user" button) |
 | Slack card with the credit estimate | Docs code-block personalisation, CRM sync, batch identify |
+| Starter SQL and sandbox buttons | Company homepage fetch (tried: over 6 s, and the emails were specific without it), creating real Supabase projects |
 | Dashboard: call log, email preview, Slack card, statuses | |
 
 ## KPIs to show in the demo

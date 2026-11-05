@@ -143,13 +143,13 @@ def _sentence(value: str) -> str:
     return " ".join(value.split())[:MAX_REASON]
 
 
-def _opening(opening: LLMReason, table: EvidenceTable) -> Reason | None:
-    """An opening goes out under our name, so it must be backed by real rows and hold no contact details."""
-    text = " ".join(opening.claim.split())
-    cited = [item for item in (table.get(i) for i in opening.evidence_ids) if item is not None]
+def _backed(line: LLMReason, table: EvidenceTable) -> Reason | None:
+    """An opening or sales angle goes out under our name, so it needs real rows and no contact details."""
+    text = " ".join(line.claim.split())
+    cited = [item for item in (table.get(i) for i in line.evidence_ids) if item is not None]
     if not text or len(text) > MAX_OPENING or CONTACT_DETAIL.search(text):
         return None
-    return Reason(text, cited) if cited and len(cited) == len(opening.evidence_ids) else None
+    return Reason(text, cited) if cited and len(cited) == len(line.evidence_ids) else None
 
 
 def _picks(output: LLMOutput, table: EvidenceTable, persona: VendorPersona) -> list[Pick]:
@@ -197,8 +197,9 @@ def _from_llm(
         slots.target_role = fallback.target_role
     confidence = min(1.0, max(0.0, output.confidence))
     return Decision(
-        playbook, confidence, reasons, slots, "llm", segment=output.segment, opening=_opening(output.opening, table),
-        subject=_subject(output.subject), picks=_picks(output, table, persona),
+        playbook, confidence, reasons, slots, "llm", segment=output.segment, opening=_backed(output.opening, table),
+        subject=_subject(output.subject), picks=_picks(output, table, persona), starter=output.starter,
+        sales_angle=_backed(output.sales_angle, table),
     )
 
 

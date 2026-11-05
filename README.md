@@ -112,7 +112,7 @@ flowchart TD
 | Look the email up with `/person/identify` | Designed around this, but Crustdata declined to enable it on our key, and no other endpoint accepts an email |
 | Web-search the email address | Rejected: it reads as invasive, and web search timed out at 25 s when we tried a name |
 | Ask for a profile link | Dropped: an extra step at signup, and it only helps personal emails |
-| Ask for a name, then search for the full phrase | Failed on real data: `shivam_kumar@` belonged to a profile with a different surname |
+| Ask for a name, then search for the full phrase | Failed on real data: the name in an address often differs from the profile, such as a middle name used as a surname |
 | **Search each part of the name, accept only one unique match** | **Chosen.** It cost 0.13 credits on the case that failed, and a tie asks rather than guesses |
 | Find 5 companies, then buyers there | Failed on real data: five companies rarely have the exact title, so results fell back to unrelated executives |
 | **Search the buyer's title across the market** | **Chosen.** Cheaper, and the people match what the opening says |

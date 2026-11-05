@@ -93,7 +93,7 @@ async def _match_at(
 ) -> Person | None:
     """Tries every part of the name, then any part. None means nobody there fits at all.
 
-    The email and the profile often disagree: shivam_kumar@ can belong to "Shivam Shaw". A partial
+    The email and the profile often disagree: noor_khan@ can belong to "Noor Ahmed". A partial
     match is only accepted when it's the one person at the company who fits.
     """
     names = [_cond(NAME, "(.)", part) for part in parts]

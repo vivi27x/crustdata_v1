@@ -23,9 +23,9 @@ def endpoints(signup):
 
 
 @pytest.mark.parametrize("name,local,parts", [
-    ("Shivam Kumar", "shivam_kumar", ["shivam", "kumar"]),
-    ("", "shivam_kumar", ["shivam", "kumar"]),
-    ("", "shivam.k23", ["shivam"]),
+    ("Noor Khan", "noor_khan", ["noor", "khan"]),
+    ("", "noor_khan", ["noor", "khan"]),
+    ("", "noor.k23", ["noor"]),
     ("", "prof.rao", ["rao"]),
     ("", "hello", []),
     ("", "careers", []),
@@ -38,7 +38,7 @@ def test_name_parts(name, local, parts):
 
 
 async def test_an_address_that_differs_from_the_profile_name_is_still_found(services):
-    """The real case: shivam_kumar@ belongs to a profile called Shivam Shaw."""
+    """This failed on real data: the address and the profile used different surnames."""
     signup = await run(services, "noor_khan@hirefast.in", "Noor Khan")
     assert signup["person"]["person_id"] == 9010
     assert signup["person"]["confidence"] == profiles.SOME_PARTS_CONFIDENCE

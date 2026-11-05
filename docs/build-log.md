@@ -182,7 +182,7 @@ With Claude connected, we ran two real signups on company evidence alone, becaus
 Crustdata declined to enable `/person/identify`, so an email can no longer tell us who someone is. The team changed the product: ask for a name, build the profile from the endpoints we have, and give Claude a description of the vendor.
 
 ### A name search missed a real person
-- **Problem:** `shivam_kumar@` at a small company got no match, though a web search found them at once. We searched the phrase "shivam kumar", and the profile has a different surname.
+- **Problem:** a real signup at a small company got no match, though a web search found them at once. We searched their full name as a phrase, and the address used a different surname from the profile.
 - **Worked:** search every part of the name, then any part, and accept a partial match only if one person at the company fits. That case costs 0.13 credits, and a tie asks.
 - **Better alternative to a profile-link field:** we nearly added one. For work emails the name and company are enough, and the field only helped personal emails.
 

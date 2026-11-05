@@ -53,7 +53,8 @@ def headline(decision: Decision, outcome: QueryOutcome) -> str:
     if decision.playbook is Playbook.GTM and outcome.supporting_rows:
         companies = f"{count} buyers at {len(outcome.supporting_rows)} companies"
         dropped_market = outcome.supporting and "any industry" in outcome.supporting.label
-        return companies if dropped_market else f"{companies} that fit your market"
+        guessed_market = decision.decided_by == "intent"  # A button says what they do, not who they sell to.
+        return companies if dropped_market or guessed_market else f"{companies} that fit your market"
     if decision.playbook is Playbook.ACADEMIC:
         return f"{count} papers for your research"
     if decision.playbook is Playbook.INVESTOR:

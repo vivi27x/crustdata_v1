@@ -276,3 +276,9 @@ def test_an_opening_can_only_claim_what_is_true_when_it_is_written():
 
 def test_a_vendor_with_no_search_is_not_told_about_search_slots():
     assert "target_role" not in system_prompt(WISPR)
+
+
+async def test_a_button_click_never_claims_to_know_their_market(services):
+    signup = await run(services, "someone@gmail.com")
+    await process_intent(services, signup["id"], "gtm")
+    assert "that fit your market" not in db.get_signup(signup["id"])["email_subject"]

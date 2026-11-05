@@ -288,3 +288,10 @@ async def test_a_missing_key_never_stops_the_server(live_client, monkeypatch):
 async def test_the_agent_never_runs_on_simulated_data(services):
     with pytest.raises(react_profiles.AgentFailed):
         await react_profiles.build_report(services.client, ctx(), "a@b.co", "A", SUPABASE)
+
+
+async def test_the_sources_line_reads_plainly(services):
+    services.llm = StubLLM(output())
+    html = (await run(services))["email_html"]
+    assert "Based on: your public work profile" in html
+    assert "basic_profile" not in html and "identity confirmed" not in html

@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import urlparse
 
-from app.models import Decision, Pick
+from app.models import Decision, Evidence, Pick
 from app.personas import VendorPersona
 
 ACCENT = "#5546e8"
@@ -39,15 +40,23 @@ def _service_row(pick: Pick, persona: VendorPersona) -> dict[str, Any] | None:
     return {"a": service.name, "b": pick.reason.claim, "url": service.url}
 
 
+def _plain_source(evidence: Evidence) -> str:
+    """A reader wants to know where a claim came from. The dashboard keeps the exact field and date."""
+    if evidence.source == "web":
+        return urlparse(evidence.field).netloc.removeprefix("www.") or "the web"
+    if evidence.source.startswith("company"):
+        return "public company data"
+    return "your public work profile"
+
+
 def citations(decision: Decision) -> str:
-    """Every source behind the email, once each, kept short."""
+    """Every source behind the email, once each."""
     sources: list[str] = []
     for reason in [decision.opening, *(pick.reason for pick in decision.picks)]:
         for evidence in reason.evidence if reason else []:
-            text = evidence.citation()
-            if text not in sources:
-                sources.append(text if len(text) <= 70 else f"{text[:67]}...")
-    return " · ".join(sources[:4])
+            if _plain_source(evidence) not in sources:
+                sources.append(_plain_source(evidence))
+    return " · ".join(sources)
 
 
 def feature_match(decision: Decision, persona: VendorPersona, intent_url: str) -> dict[str, Any]:

@@ -1,0 +1,31 @@
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Private hackathon strategy (judges review the repo)
+CLAUDE.local.md
+notes/
+
+# Local caches
+cache/
+*.sqlite
+*.db
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Node
+node_modules/
+.next/
+
+# OS
+.DS_Store
+
+# Real test identities
+scripts/*.local.json
+
+# Editors
+.vscode/

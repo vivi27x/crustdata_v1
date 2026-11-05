@@ -1,0 +1,74 @@
+# CrustFlow MVP spec
+
+Corrected from the original PRD draft after a fact check against Crustdata's docs (Nov 2026). Where this file and the draft disagree, this file wins.
+
+## Problem
+Self-serve signups to an API product get a key and the docs, don't know what to try first, and leave. At Crustdata, activation was about 25% before onboarding started asking signups their goal (it then rose to over 50%). Companies pay solutions engineers to build custom proofs of concept, but only for big deals; the long tail of signups gets nothing.
+
+## What CrustFlow does
+For every signup, from the email alone: identify the person and company, infer the use case with cited evidence, run the first Crustdata query, deliver results plus runnable code plus a one-click second call, route to sales or self-serve, and catch abuse.
+
+## Playbooks
+| Playbook | Who | Signal | First query | Delivered |
+|---|---|---|---|---|
+| recruiting | Head of Talent at a startup (e.g. priya@hirefast.in) | open roles in job search; recruiting titles | person search for an open role: title + location, limit 10 | 10 matching profiles + code |
+| gtm | Founder, RevOps, growth, AI-SDR builder | title; B2B SaaS taxonomy | company search for their ICP (growth, size, industry), then person search for buyers there | 5 companies + 10 buyer profiles + code |
+| academic | Faculty or researcher (`.ac.in` / `.edu`, title Professor / Researcher) | identify title, department | web search (scholar-author / scholar-articles) in their field, or person search for researchers | relevant researchers or papers + code |
+| student | Student (`.ac.in` / `.edu` or headline "Student") | identify headline | none (zero credit) | quickstart for free endpoints; no sales alert |
+| unknown | Gmail or unresolved, low confidence | nothing reliable | none | "What are you building?" email with 3 buttons: Recruiting / Sales & GTM / Investing |
+| investor (stretch) | VC / PE | company taxonomy | person search: founders at fast-growing startups | 10 founders + watcher config |
+
+## Gates (run before any paid call)
+- Malformed email: reject with a friendly message.
+- Disposable domain (static list): no credits, human queue.
+- `+alias`: normalise before dedupe.
+- Repeat identity: same `crustdata_person_id` as an earlier signup. Flag as possible free-credit farming, human queue, no new proof of concept.
+- `crustdata.com`: internal branch.
+- Competitor data vendors (configurable domain list): human queue, no free proof of concept.
+
+## Gate ordering
+Repeat identity needs `crustdata_person_id`, which comes from the 1-credit identify, so it cannot run before every paid call. Repeats of the same normalised email are caught for free before identify. The person-ID check runs straight after identify, before anything else paid.
+
+A matched Gmail signup has no employer in the identify response. One extra step finds it: `POST /person/enrich` (1 credit), then `/company/identify` by name (free).
+
+Each signup's budget starts at 1 credit and rises to 8 only when a company or a non-student person resolves. The 8-credit cap covers the agent's own work; sandbox pills count separately, at most 3 per sandbox, and each is cached so a re-click costs nothing.
+
+## Acceptance criteria
+1. **Work-email signup**: company identify (free) and person identify run in parallel; company enrich (cached) and job search (limit 5) follow; the email lands with cited reasons, 10 results and curl + Python within 60 s (target 15-30 s). Total credits at most 8, summed from `X-Credits-Used`.
+2. **No empty demo**: every LLM-proposed filter value is snapped with autocomplete (free) before search. If fewer than 10 results, relax the strictest filter and retry (at most 2 retries). The dashboard log shows the snap and the retry.
+3. **Sandbox**: the email link opens `/sandbox/{id}` with the 10 results and the exact request body. 2-3 pills each change one filter and fire a live second call in under 3 s; status becomes "Activated".
+4. **Sales routing**: high fit gets a Slack card with who, cited reasons, estimated credits per month (formula below) and the freshest signal in the results (most recent job start or `updated_at`). Student: no paid credits beyond identify, no Slack alert, dashboard shows "self-serve nurture, 0 rep hours".
+5. **Gates**: a repeat identity and a disposable domain each produce a visible human-queue item with the reason.
+6. **Failures**: a Crustdata 429/4xx/5xx, LLM failure or email failure each show in the log and fall back (retry with backoff, cached sample, or the 3-button email). No crash.
+
+## Credits-per-month estimate (Slack card)
+Deterministic and shown with its inputs, for example: searches per month = open roles x searches per role; enriches per month = shortlisted profiles x roles; credits = searches x results x per-result cost + enriches x 1. Print the assumptions on the card. Show credits, not dollars: Crustdata's credit-to-dollar rate isn't public.
+
+## Cut list
+| Keep | Cut or fake |
+|---|---|
+| Gates, identify, academic split | Web-search "gmail bridge" (use person identify, then the 3 buttons) |
+| recruiting and gtm playbooks done well; academic; student; unknown | investor playbook (stretch) |
+| Autocomplete snapping and relax-on-empty | Custom MCP config with 3 prompts (link the standard MCP, `https://mcp.crustdata.com/mcp`) |
+| Email with results and curl/Python | Raw vs rounded credit display (just sum `X-Credits-Used`) |
+| Sandbox with 2-3 pills | Error auto-healer and watcher follow-ups (at most a "simulate a stalled user" button) |
+| Slack card with the credit estimate | Docs code-block personalisation, CRM sync, batch identify |
+| Dashboard: call log, email preview, Slack card, statuses | |
+
+## KPIs to show in the demo
+Time to first result per signup; non-empty first result rate on the test matrix; credits per served signup; activations (second call); sales alerts sent vs suppressed; abuse catches.
+
+## Open questions
+Decided (5 Nov 2026):
+- Team of 4 or more, in four tracks: data, decisions, delivery, surface.
+- Stack: FastAPI, Jinja pages with vanilla JS, SSE, SQLite. One long-running process with one worker.
+- LLM: Anthropic Python SDK, `claude-opus-5-5` at low effort, set through `LLM_MODEL`.
+- Delivery: real Resend email and Slack webhook, always mirrored in the dashboard, with a recipient allowlist.
+- Sandbox: runs on our key, because demo signups have no key of their own. The browser sends a pill ID, never a filter or a key.
+
+For Crustdata engineers at 10:30 PM:
+- Is `/person/identify` enabled on hackathon keys?
+- Exact semantic-search syntax for person search.
+- Is preview mode available?
+- Can they raise rate limits for the demo?
+- Are fractional credits rounded up per call?

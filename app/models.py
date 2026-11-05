@@ -1,0 +1,180 @@
+"""Shared types. Every pipeline step reads and writes these."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from enum import StrEnum
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict
+
+
+class Status(StrEnum):
+    RECEIVED = "received"
+    GATING = "gating"
+    IDENTIFYING = "identifying"
+    RESEARCHING = "researching"
+    CLASSIFYING = "classifying"
+    QUERYING = "querying"
+    DELIVERING = "delivering"
+    # Terminal
+    DELIVERED = "delivered"
+    ACTIVATED = "activated"
+    AWAITING_INTENT = "awaiting_intent"
+    NURTURE = "nurture"
+    HUMAN_QUEUE = "human_queue"
+    INTERNAL = "internal"
+    REJECTED = "rejected"
+    WITHDRAWN = "withdrawn"
+    FAILED_SAFE = "failed_safe"
+
+
+class Playbook(StrEnum):
+    RECRUITING = "recruiting"
+    GTM = "gtm"
+    ACADEMIC = "academic"
+    STUDENT = "student"
+    UNKNOWN = "unknown"
+    INVESTOR = "investor"  # Only reachable from the "Investing" intent button.
+
+
+@dataclass
+class Evidence:
+    """One fact from a real response. Citations are rendered from these, never from model text."""
+
+    id: str
+    source: str  # e.g. "job/search"
+    field: str  # e.g. "job_details.title"
+    value: str
+    date: str = ""
+
+    def citation(self) -> str:
+        parts = [self.source, self.field]
+        if self.date:
+            parts.append(self.date)
+        return ", ".join(parts)
+
+
+class EvidenceTable:
+    def __init__(self) -> None:
+        self.items: list[Evidence] = []
+
+    def add(self, source: str, field_name: str, value: Any, date: str = "") -> str | None:
+        if value is None or value == "" or value == []:
+            return None
+        item = Evidence(f"E{len(self.items) + 1}", source, field_name, str(value), date or "")
+        self.items.append(item)
+        return item.id
+
+    def get(self, evidence_id: str) -> Evidence | None:
+        return next((e for e in self.items if e.id == evidence_id), None)
+
+    def as_prompt_rows(self) -> list[dict[str, str]]:
+        return [
+            {"id": e.id, "source": e.source, "field": e.field, "value": e.value, "date": e.date}
+            for e in self.items
+        ]
+
+
+@dataclass
+class Reason:
+    claim: str
+    evidence: list[Evidence]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "claim": self.claim,
+            "citations": [{"id": e.id, "value": e.value, "citation": e.citation()} for e in self.evidence],
+        }
+
+
+@dataclass
+class Person:
+    status: str = "not_found"  # matched | not_found | redacted | unavailable
+    confidence: float = 0.0
+    person_id: int | None = None
+    name: str = ""
+    headline: str = ""
+    title: str = ""
+    department: str = ""
+    city: str = ""
+    country: str = ""
+    profile_url: str = ""
+    updated_at: str = ""
+    match_method: str = "email"
+
+    @property
+    def matched(self) -> bool:
+        return self.status == "matched"
+
+
+@dataclass
+class Company:
+    matched: bool = False
+    company_id: int | None = None
+    name: str = ""
+    domain: str = ""
+    description: str = ""
+    company_type: str = ""
+    industries: list[str] = field(default_factory=list)
+    headcount: int | None = None
+    headcount_growth_6m: float | None = None
+    funding_total: float | None = None
+    funding_round: str = ""
+    funding_date: str = ""
+    openings: int | None = None
+    country: str = ""
+    jobs: list[dict[str, Any]] = field(default_factory=list)
+    jobs_total: int | None = None
+
+
+class Slots(BaseModel):
+    """Values the model may propose. Each is snapped to a canonical value before use."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    target_role: str = ""
+    target_city: str = ""
+    target_country: str = ""
+    icp_industry: str = ""
+    research_field: str = ""
+
+
+@dataclass
+class Decision:
+    playbook: Playbook
+    confidence: float
+    reasons: list[Reason]
+    slots: Slots
+    decided_by: str  # "rules" | "llm" | "rules-fallback" | "intent"
+
+
+@dataclass
+class Attempt:
+    """One search we actually sent."""
+
+    label: str
+    endpoint: str
+    body: dict[str, Any]
+    result_count: int = 0
+    total_count: int | None = None
+    credits: float = 0.0
+    error: str = ""
+
+
+@dataclass
+class QueryOutcome:
+    """What the signup receives. `primary` is the exact request behind `rows`."""
+
+    playbook: Playbook
+    primary: Attempt | None
+    rows: list[dict[str, Any]]
+    attempts: list[Attempt] = field(default_factory=list)
+    supporting: Attempt | None = None  # gtm: the company search that fed the person search
+    supporting_rows: list[dict[str, Any]] = field(default_factory=list)
+    relaxed: list[str] = field(default_factory=list)
+    snaps: list[dict[str, str]] = field(default_factory=list)
+
+    @property
+    def empty(self) -> bool:
+        return not self.rows

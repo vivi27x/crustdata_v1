@@ -1,0 +1,380 @@
+const STATUS = {
+  received: ["Received", "busy"], gating: ["Checking", "busy"], identifying: ["Identifying", "busy"],
+  researching: ["Researching", "busy"], classifying: ["Deciding", "busy"], querying: ["Searching", "busy"],
+  delivering: ["Delivering", "busy"], delivered: ["Delivered", "good"], activated: ["Activated", "great"],
+  awaiting_intent: ["Asked intent", "info"], nurture: ["Self-serve", "info"], human_queue: ["Human queue", "warn"],
+  internal: ["Internal", "info"], rejected: ["Rejected", "warn"], withdrawn: ["Stopped", "warn"],
+  failed_safe: ["Failed safe", "warn"],
+};
+const STEPS = ["Gates", "Identify", "Research", "Decide", "Search", "Deliver"];
+const STEP_INDEX = { received: 0, gating: 0, identifying: 1, researching: 2, classifying: 3, querying: 4, delivering: 5 };
+
+const app = { signups: new Map(), calls: [], selected: null, tab: "email", detail: null };
+const $ = (id) => document.getElementById(id);
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined && text !== null) node.textContent = text;
+  return node;
+}
+
+async function api(path, options) {
+  const response = await fetch(path, options);
+  if (!response.ok) throw new Error(`${response.status}`);
+  return response.json();
+}
+const post = (path, body) =>
+  api(path, { method: "POST", headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+
+function renderKpis(k) {
+  const tiles = [
+    ["Time to first result", k.avg_ttfr_s === null ? "–" : `${k.avg_ttfr_s} s`, "average, served signups"],
+    ["Non-empty results", k.non_empty_rate === null ? "–" : `${k.non_empty_rate}%`, `${k.served} served`],
+    ["Credits per served signup", k.credits_per_served === null ? "–" : k.credits_per_served, `cap 8, ${k.total_credits} total`],
+    ["Activations", k.activations, "made a second call"],
+    ["Sales briefs", k.briefs_sent, `${k.alerts_suppressed} alerts suppressed`],
+    ["Human queue", k.abuse_catches, "held for a person"],
+  ];
+  $("kpis").replaceChildren(...tiles.map(([label, value, hint]) => {
+    const tile = el("div", "kpi");
+    tile.append(el("p", "kpi-label", label), el("p", "kpi-value", value), el("p", "kpi-hint", hint));
+    return tile;
+  }));
+}
+
+function statusPill(status) {
+  const [label, tone] = STATUS[status] || [status, "info"];
+  return el("span", `status ${tone}`, label);
+}
+
+function renderSignups() {
+  const items = [...app.signups.values()].sort((a, b) => b.created_at - a.created_at);
+  $("signups").replaceChildren(...items.map((s) => {
+    const li = el("li");
+    const button = el("button", `signup${s.id === app.selected ? " selected" : ""}`);
+    button.append(el("span", "signup-email", s.email || "(empty)"), statusPill(s.status));
+    const meta = el("span", "signup-meta");
+    meta.textContent = [
+      s.playbook && s.playbook !== "unknown" ? s.playbook : "",
+      s.ttfr_ms ? `${(s.ttfr_ms / 1000).toFixed(1)} s` : "",
+      `${s.credits} cr`,
+    ].filter(Boolean).join(" · ");
+    button.append(meta);
+    button.addEventListener("click", () => select(s.id));
+    li.append(button);
+    return li;
+  }));
+}
+
+function renderHuman(items) {
+  $("human-section").hidden = items.length === 0;
+  $("human").replaceChildren(...items.map((item) => {
+    const li = el("li", "human-item");
+    li.append(el("p", "human-reason", item.reason), el("p", "human-email", item.email_raw), el("p", "human-detail", item.detail));
+    li.addEventListener("click", () => select(item.signup_id));
+    return li;
+  }));
+}
+
+function renderLog() {
+  const onlySelected = $("log-filter").checked && app.selected;
+  const calls = onlySelected ? app.calls.filter((c) => c.signup_id === app.selected) : app.calls;
+  $("log").replaceChildren(...calls.slice(0, 200).map(logRow));
+}
+
+function logRow(call) {
+  const li = el("li", `log-row kind-${call.kind}${call.status && call.status >= 400 ? " failed" : ""}`);
+  const top = el("div", "log-top");
+  top.append(el("span", "log-endpoint", call.endpoint));
+  if (call.status) top.append(el("span", "log-status", call.status));
+  if (call.latency_ms !== null && call.latency_ms !== undefined && !call.cached) top.append(el("span", "log-latency", `${call.latency_ms} ms`));
+  if (call.kind === "crustdata" || call.kind === "sandbox") {
+    const label = call.credits === null || call.credits === undefined ? "n/a" : `${call.credits} cr`;
+    top.append(el("span", "log-credits", label));
+  }
+  li.append(top);
+  if (call.note) li.append(el("p", "log-note", call.note));
+  return li;
+}
+
+function renderSteps(signup) {
+  const reached = STEP_INDEX[signup.status];
+  const finished = reached === undefined;
+  const stopped = ["human_queue", "rejected", "withdrawn", "internal", "nurture", "awaiting_intent"].includes(signup.status);
+  const called = new Set((signup.calls || []).map((c) => c.endpoint));
+  const researched = called.has("/company/enrich");
+  const searched = signup.attempts && signup.attempts.length > 0;
+  $("steps").replaceChildren(...STEPS.map((name, index) => {
+    let state = "todo";
+    if (!finished) state = index < reached ? "done" : index === reached ? "now" : "todo";
+    else if (!stopped) state = "done";
+    else state = index === 0 || (index === 1 && called.has("/person/identify")) || (index === 2 && researched) || (index === 4 && searched) ? "done" : "todo";
+    if (finished && !stopped && index === 2 && !researched) state = "skip";
+    return el("li", `step ${state}`, name);
+  }));
+}
+
+function renderDetail(signup) {
+  app.detail = signup;
+  $("detail-empty").hidden = true;
+  $("detail").hidden = false;
+  $("detail-email").textContent = signup.email_raw || "(empty)";
+  $("detail-route").textContent = [signup.route, signup.route_detail].filter(Boolean).join(". ");
+  $("detail-status").replaceChildren(statusPill(signup.status));
+  const decision = signup.decision;
+  const confidence = decision && decision.decided_by !== "intent" ? ` (${Math.round(decision.confidence * 100)}%)` : "";
+  $("detail-playbook").textContent = signup.playbook ? `${signup.playbook}${decision ? confidence : ""}` : "–";
+  $("detail-time").textContent = signup.ttfr_ms ? `${(signup.ttfr_ms / 1000).toFixed(1)} s` : "–";
+  const pillCredits = signup.sandbox_credits ? ` + ${signup.sandbox_credits} in sandbox` : "";
+  $("detail-credits").textContent = `${signup.credits}${pillCredits}`;
+  renderSteps(signup);
+  renderEmailTab(signup);
+  renderSandboxTab(signup);
+  renderSalesTab(signup);
+  renderWhyTab(signup);
+  showTab(app.tab);
+}
+
+function emptyTab(title, text) {
+  const box = el("div", "empty");
+  box.append(el("p", "empty-title", title), el("p", "", text));
+  return box;
+}
+
+function frame(target, src, title, sandboxAttr) {
+  const existing = target.querySelector("iframe");
+  if (existing && existing.dataset.src === src) return;
+  const iframe = el("iframe", "preview");
+  iframe.src = src;
+  iframe.dataset.src = src;
+  iframe.title = title;
+  iframe.setAttribute("sandbox", sandboxAttr);
+  target.replaceChildren(iframe);
+}
+
+function renderEmailTab(signup) {
+  const target = $("tab-email");
+  if (!signup.has_email) {
+    const running = (STATUS[signup.status] || [])[1] === "busy";
+    target.replaceChildren(running
+      ? emptyTab("Working on it", "The email appears here as soon as it's ready.")
+      : emptyTab("No email sent", signup.route_detail || signup.route || "This signup stopped before delivery."));
+    return;
+  }
+  const head = target.querySelector(".email-meta") || el("p", "email-meta");
+  const states = { sent: "Sent", rendered: "Shown here only", failed: "Send failed" };
+  const detail = signup.email_detail ? `: ${signup.email_detail}` : "";
+  head.textContent = `${states[signup.email_status] || ""}${detail}. Subject: ${signup.email_subject}`;
+  if (!target.querySelector(".email-meta")) target.replaceChildren(head);
+  frame(emailFrameHost(target), `/api/signups/${signup.id}/email?v=${encodeURIComponent(signup.email_subject)}`, "Email preview", "allow-popups allow-popups-to-escape-sandbox");
+}
+
+function emailFrameHost(target) {
+  let host = target.querySelector(".frame-host");
+  if (!host) {
+    host = el("div", "frame-host");
+    target.append(host);
+  }
+  return host;
+}
+
+function renderSandboxTab(signup) {
+  const target = $("tab-sandbox");
+  if (!signup.sandbox_token) {
+    target.replaceChildren(emptyTab("No sandbox", "Only signups who get results get a sandbox."));
+    return;
+  }
+  frame(target, `/sandbox/${signup.sandbox_token}`, "Sandbox", "allow-scripts allow-same-origin allow-popups");
+}
+
+function renderSalesTab(signup) {
+  const target = $("tab-sales");
+  const brief = signup.brief;
+  if (!brief) {
+    const text = signup.sales_alert === "suppressed" ? signup.route : "No decision yet.";
+    target.replaceChildren(emptyTab("No sales alert", text || "No alert."));
+    return;
+  }
+  const card = el("article", "slack-card");
+  const states = { sent: "Posted to Slack", rendered: "Shown here only", failed: "Slack post failed: stored here" };
+  card.append(el("p", "slack-state", states[signup.slack_status] || ""), el("h3", "", `High fit: ${brief.who}`));
+  card.append(el("h4", "", "Why"));
+  const reasons = el("ul");
+  brief.reasons.forEach((reason) => {
+    const li = el("li", "", reason.claim);
+    reason.citations.forEach((c) => li.append(el("span", "cite", `${c.value} (${c.citation})`)));
+    reasons.append(li);
+  });
+  card.append(reasons, el("h4", "", `Estimated ${brief.credits_per_month.toLocaleString()} credits per month`));
+  const assumptions = el("ul", "assumptions");
+  brief.assumptions.forEach((a) => assumptions.append(el("li", "", a)));
+  card.append(assumptions, el("h4", "", "Freshest signal"), el("p", "", brief.freshest));
+  target.replaceChildren(card);
+}
+
+function renderWhyTab(signup) {
+  const target = $("tab-why");
+  const parts = [];
+  const decision = signup.decision;
+  if (decision) {
+    const section = el("section", "why-section");
+    const by = { llm: "Claude", rules: "rules", "rules-fallback": "rules, after Claude failed", intent: "the signup's own choice" };
+    section.append(el("h3", "", `Decided by ${by[decision.decided_by] || decision.decided_by}`));
+    const list = el("ul");
+    decision.reasons.forEach((reason) => {
+      const li = el("li", "", reason.claim);
+      reason.citations.forEach((c) => li.append(el("span", "cite", `${c.value} (${c.citation})`)));
+      list.append(li);
+    });
+    section.append(list);
+    parts.push(section);
+  }
+  if (signup.snaps && signup.snaps.length) {
+    const section = el("section", "why-section");
+    section.append(el("h3", "", "Values snapped to canonical filters"));
+    const list = el("ul");
+    signup.snaps.forEach((snap) => list.append(el("li", "", `${snap.field}: "${snap.from}" became "${snap.to}"`)));
+    section.append(list);
+    parts.push(section);
+  }
+  if (signup.attempts && signup.attempts.length) {
+    const section = el("section", "why-section");
+    section.append(el("h3", "", "Searches sent"));
+    const list = el("ol");
+    signup.attempts.forEach((attempt) => {
+      const outcome = attempt.error ? `failed: ${attempt.error}` : `${attempt.result_count} results, ${attempt.credits} cr`;
+      list.append(el("li", "", `${attempt.label}: ${outcome}`));
+    });
+    section.append(list);
+    parts.push(section);
+  }
+  if (signup.evidence && signup.evidence.length) {
+    const section = el("section", "why-section");
+    section.append(el("h3", "", "Evidence"));
+    const table = el("table", "evidence");
+    signup.evidence.forEach((item) => {
+      const row = el("tr");
+      row.append(el("td", "mono", item.id), el("td", "", item.value), el("td", "mono", [item.source, item.field, item.date].filter(Boolean).join(", ")));
+      table.append(row);
+    });
+    section.append(table);
+    parts.push(section);
+  }
+  target.replaceChildren(...(parts.length ? parts : [emptyTab("Nothing to show", "This signup stopped before any decision was needed.")]));
+}
+
+function showTab(name) {
+  app.tab = name;
+  document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
+  ["email", "sandbox", "sales", "why"].forEach((tab) => ($(`tab-${tab}`).hidden = tab !== name));
+  updateHash();
+}
+
+function updateHash() {
+  if (app.selected) history.replaceState(null, "", `#${app.selected}/${app.tab}`);
+}
+
+async function refreshDetail() {
+  if (!app.selected) return;
+  try {
+    const signup = await api(`/api/signups/${app.selected}`);
+    if (signup.id === app.selected) renderDetail(signup);
+  } catch {
+    /* The next event retries. */
+  }
+}
+
+function select(id) {
+  app.selected = id;
+  renderSignups();
+  renderLog();
+  updateHash();
+  refreshDetail();
+}
+
+let kpiTimer = null;
+function refreshKpisSoon() {
+  clearTimeout(kpiTimer);
+  kpiTimer = setTimeout(async () => {
+    try {
+      const { kpis, human_queue } = await api("/api/kpis");
+      renderKpis(kpis);
+      renderHuman(human_queue);
+    } catch {
+      /* The next event retries. */
+    }
+  }, 150);
+}
+
+let detailTimer = null;
+function refreshDetailSoon() {
+  clearTimeout(detailTimer);
+  detailTimer = setTimeout(refreshDetail, 120);
+}
+
+function connect() {
+  const source = new EventSource("/events");
+  source.addEventListener("call", (event) => {
+    const call = JSON.parse(event.data);
+    app.calls.unshift(call);
+    if (!$("log-filter").checked || call.signup_id === app.selected) $("log").prepend(logRow(call));
+    if (call.signup_id === app.selected) refreshDetailSoon();
+  });
+  source.addEventListener("signup", (event) => {
+    const signup = JSON.parse(event.data);
+    app.signups.set(signup.id, signup);
+    if (!app.selected) app.selected = signup.id;
+    renderSignups();
+    refreshKpisSoon();
+    if (signup.id === app.selected) refreshDetailSoon();
+  });
+  source.addEventListener("reset", () => location.reload());
+}
+
+async function start() {
+  const state = await api("/api/state");
+  state.signups.forEach((s) => app.signups.set(s.id, s));
+  app.calls = state.calls;
+  renderKpis(state.kpis);
+  renderHuman(state.human_queue);
+  const [hashId, hashTab] = location.hash.slice(1).split("/");
+  if (hashTab) app.tab = hashTab;
+  const first = app.signups.has(hashId) ? hashId : state.signups.at(-1)?.id;
+  renderSignups();
+  renderLog();
+  if (first) select(first);
+  connect();
+}
+
+$("signup-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const input = $("signup-email");
+  const { ids } = await post("/api/signups", { email: input.value });
+  input.value = "";
+  app.selected = ids[0];
+  app.tab = "email";
+  refreshDetailSoon();
+});
+$("demo-three").addEventListener("click", async () => {
+  const { ids } = await post("/api/demo/three");
+  app.selected = ids[0];
+  refreshDetailSoon();
+});
+$("demo-matrix").addEventListener("click", () => post("/api/demo/matrix"));
+$("reset").addEventListener("click", () => post("/api/reset"));
+$("log-filter").addEventListener("change", renderLog);
+document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
+document.querySelectorAll(".drill-buttons button").forEach((button) => {
+  button.addEventListener("click", async () => {
+    await post("/api/faults", {
+      target: button.dataset.target,
+      status: Number(button.dataset.status || 500),
+      times: Number(button.dataset.times || 1),
+    });
+    button.classList.add("armed");
+    setTimeout(() => button.classList.remove("armed"), 1500);
+  });
+});
+
+start();

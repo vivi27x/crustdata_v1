@@ -24,7 +24,8 @@ class Settings(BaseSettings):
     anthropic_workspace_id: str = ""
     vendor_persona: str = "crustdata"
     profile_builder: str = "basic"  # basic | react
-    profile_timeout_s: float = 180.0
+    profile_timeout_s: float = 240.0  # One agent run, from when its turn starts. Queuing doesn't count.
+    report_queue_max: int = 3  # Signups waiting behind the running agent, before we stop queuing them.
     llm_model: str = "claude-opus-5-5"
     llm_timeout_s: float = 15.0
 
@@ -42,7 +43,7 @@ class Settings(BaseSettings):
     demo_password: str = ""
     db_path: str = str(ROOT / "cache" / "crustflow.sqlite")
     replay_dir: str = str(ROOT / "cache" / "replay")
-    pipeline_timeout_s: float = 240.0
+    pipeline_timeout_s: float = 1100.0  # Room for a full queue of agent runs. Each step has its own limit.
     # Comma-separated emails for the dashboard's demo buttons. Empty uses the simulator's cast.
     demo_signups: str = ""
     matrix_signups: str = ""

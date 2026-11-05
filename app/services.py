@@ -22,6 +22,10 @@ class Services:
     mailer: Mailer
     slack: SlackNotifier
     personas: dict[str, VendorPersona] = field(default_factory=dict)
+    # The account balance is the only true count of what an agent run spends, and it can't tell two
+    # runs apart, so only one runs at a time.
+    agent_turn: asyncio.Lock = field(default_factory=asyncio.Lock)
+    reports_in_progress: int = 0
     tasks: set[asyncio.Task] = field(default_factory=set)
     pill_locks: dict[str, asyncio.Lock] = field(default_factory=dict)
 

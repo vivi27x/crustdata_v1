@@ -248,6 +248,12 @@ The profile agent and new email designs were merged separately, and neither was 
 - **Problem:** the agent took 92 s on one run and 184 s on the next. It researched for about a minute, then spent two minutes writing. It saved at 177 s, hit our 180 s limit while closing down, and we discarded 7 credits of finished work.
 - **Worked:** if the report is saved when time runs out, we keep it.
 
+### Three signups at once lost all three reports
+- **Problem:** only one agent runs at a time, and the wait in the queue counted against the time limit. Three signups in 80 seconds all timed out, about 14 credits were wasted, and they fell back to the basic profile. Nothing on the dashboard said so.
+- **Worse:** the fallback took the first "current role", which on one real profile was a council seat, and that reached the sales brief. Without the report, the same person under two emails also wasn't caught.
+- **Worked:** the clock starts when an agent's turn starts, and the limit is now 240 s, because real runs took 95 to 185 s. The queue is capped, past which we fall back straight away rather than wait. The fallback now picks the role at the email's company.
+- **Better:** every fallback is now flagged with its reason in the log, signup list, dashboard, KPIs and sales brief. It stays out of the signup's own email.
+
 ### A company's information has to be facts
 - **Worked:** Supabase's services come from its own pages, and every link was checked. Links come from that file, so Claude can't invent one. A sample written from memory was removed.
 

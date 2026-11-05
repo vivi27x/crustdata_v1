@@ -35,6 +35,7 @@ function renderKpis(k) {
     ["Activations", k.activations, "made a second call"],
     ["Sales briefs", k.briefs_sent, `${k.alerts_suppressed} alerts suppressed`],
     ["Human queue", k.abuse_catches, "held for a person"],
+    ["Fallbacks", k.fallbacks, "used the basic profile"],
   ];
   $("kpis").replaceChildren(...tiles.map(([label, value, hint]) => {
     const tile = el("div", "kpi");
@@ -61,6 +62,7 @@ function renderSignups() {
       `${s.credits} cr`,
     ].filter(Boolean).join(" · ");
     button.append(meta);
+    if (s.fallback) button.append(el("span", "signup-fallback", "Basic profile"));
     button.addEventListener("click", () => select(s.id));
     li.append(button);
     return li;
@@ -122,6 +124,8 @@ function renderDetail(signup) {
   $("detail-email").textContent = signup.email_raw || "(empty)";
   $("detail-route").textContent = [signup.route, signup.route_detail].filter(Boolean).join(". ");
   $("detail-status").replaceChildren(statusPill(signup.status));
+  $("detail-fallback").hidden = !signup.fallback_reason;
+  $("detail-fallback").textContent = signup.fallback_reason ? `Basic profile used: ${signup.fallback_reason}.` : "";
   const decision = signup.decision;
   const confidence = decision && decision.decided_by !== "intent" ? ` (${Math.round(decision.confidence * 100)}%)` : "";
   $("detail-playbook").textContent = signup.playbook ? `${signup.playbook}${decision ? confidence : ""}` : "–";
@@ -207,6 +211,7 @@ function renderSalesTab(signup) {
     reasons.append(li);
   });
   card.append(reasons);
+  if (brief.fallback) card.append(el("h4", "", "Basic profile only"), el("p", "", `${brief.fallback}. Check the details before acting on this.`));
   if (brief.match_note) card.append(el("h4", "", "Identity"), el("p", "", brief.match_note));
   if (brief.credits_per_month !== null && brief.credits_per_month !== undefined) {
     card.append(el("h4", "", `Estimated ${brief.credits_per_month.toLocaleString()} credits per month`));

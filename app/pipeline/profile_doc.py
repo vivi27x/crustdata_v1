@@ -170,7 +170,7 @@ def evidence_rows(report: Report) -> list[dict[str, str]]:
     return rows
 
 
-def _same_site(one: str, other: str) -> bool:
+def same_site(one: str, other: str) -> bool:
     """cs.princeton.edu and princeton.edu are the same place."""
     one, other = one.lower(), other.lower()
     return bool(one and other) and (one == other or one.endswith(f".{other}") or other.endswith(f".{one}"))
@@ -189,7 +189,7 @@ def identity(report: Report, person: Person, domain: str, personal_email: bool) 
         return BOTH_FOUND_THEM, "identity confirmed"
     if personal_email:
         return NAME_ONLY, "matched on name only, not verified against a company"
-    if _same_site(meta.company_domain, domain):
+    if same_site(meta.company_domain, domain):
         return DOMAIN_MATCHES, "matched on name and company"
     return DOMAIN_DIFFERS, "the profile's employer doesn't match the email's domain"
 
@@ -221,7 +221,7 @@ def apply(
         employer_domain=meta.company_domain,
         extra_evidence=evidence_rows(report),
     )
-    if company.matched and _same_site(company.domain, meta.company_domain):
+    if company.matched and same_site(company.domain, meta.company_domain):
         return resolved, company
     company_id = str(meta.crustdata_company_id or "")
     return resolved, Company(

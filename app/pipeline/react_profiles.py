@@ -17,10 +17,6 @@ from app.personas import VendorPersona
 CREDIT_CAP = 8.0  # Leaves room in a signup's 15 for company research and any first search.
 POLL_S = 1.0
 
-# The account balance is the only true count of what a run spent: the agent's per-script figures
-# miss most of it. A balance can't tell two runs apart, so only one agent runs at a time.
-ONE_AT_A_TIME = asyncio.Lock()
-
 
 class AgentFailed(RuntimeError):
     """The agent finished with no report, so the basic builder takes over."""
@@ -76,18 +72,17 @@ async def build_report(
         raise AgentFailed(str(exc)) from exc
 
     agent = ProfileAgent(config, email, name or None)
-    async with ONE_AT_A_TIME:
-        progress = asyncio.create_task(_show_progress(agent, ctx))
-        try:
-            run = await agent.run()
-        except (Exception, asyncio.CancelledError):
-            _charge(ctx, agent.budget.spent, "credits the profile agent spent before it stopped")
-            if agent.saved:  # It saved the report, then ran out of time closing down. Don't waste it.
-                _note(ctx, "report saved just before the time limit, so we kept it")
-                return agent.saved.read_text()
-            raise
-        finally:
-            progress.cancel()
+    progress = asyncio.create_task(_show_progress(agent, ctx))
+    try:
+        run = await agent.run()
+    except (Exception, asyncio.CancelledError):
+        _charge(ctx, agent.budget.spent, "credits the profile agent spent before it stopped")
+        if agent.saved:  # It saved the report, then ran out of time closing down. Don't waste it.
+            _note(ctx, "report saved just before the time limit, so we kept it")
+            return agent.saved.read_text()
+        raise
+    finally:
+        progress.cancel()
     _charge(ctx, run.get("crustdata_credits") or 0, "credits the profile agent spent")
     if not run.get("user_md"):
         raise AgentFailed(str(run.get("error") or "no report saved"))

@@ -77,7 +77,7 @@ flowchart TD
     C --> D[Repeat and student checks]
     D -->|repeat| H
     D -->|student| S[Free guide, no sales alert]
-    D --> L["ReAct agent writes the profile report (up to 3 minutes)"]
+    D --> L["ReAct agent writes the profile report (up to 4 minutes)"]
     L -->|late or invalid| E[Basic builder]
     L --> X[Report checks: repeat, student, unresolved]
     X -->|unresolved| Q[Ask with the vendor's buttons]

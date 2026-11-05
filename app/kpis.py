@@ -23,5 +23,6 @@ def compute() -> dict[str, Any]:
         "briefs_sent": sum(1 for s in signups if s.get("sales_alert") == "sent"),
         "alerts_suppressed": sum(1 for s in signups if s.get("sales_alert") == "suppressed"),
         "abuse_catches": len(db.list_human_items()),
+        "fallbacks": sum(1 for s in signups if s.get("fallback_reason")),
         "total_credits": round(db.total_credits(), 2),
     }

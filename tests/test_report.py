@@ -5,6 +5,7 @@ import sys
 import types
 from pathlib import Path
 
+import httpx
 import pytest
 
 from app import db
@@ -308,7 +309,7 @@ async def test_a_late_report_falls_back_to_the_basic_builder(monkeypatch, servic
     use_loop(monkeypatch, services, Loop(delay=30))
     monkeypatch.setattr(services.settings, "profile_timeout_s", 0.05)
     signup = await run(services)
-    assert "TimeoutError" in notes(signup)
+    assert "ran out of time" in notes(signup)
     assert signup["person"]["match_method"] == "name_and_company"
 
 
@@ -408,3 +409,114 @@ def test_company_tables_show_country_names():
 
 def test_an_opening_cant_describe_more_than_the_filters_do():
     assert "never say what the results build" in system_prompt(CRUSTDATA)
+
+
+# ---- Falling back, out loud ----
+
+
+@pytest.mark.parametrize("loop,expected", [
+    (Loop(error=RuntimeError("loop blew up")), "failed: RuntimeError: loop blew up"),
+    (Loop(text="this isn't a report"), "couldn't be used: no front matter"),
+    (Loop(text=report_for("someone.else@hirefast.in")), "about a different email"),
+    (Loop(text=SAMPLE.replace('name: "Noor Ahmed"', 'name: ""')), "couldn't identify them"),
+], ids=["crash", "garbage", "wrong person", "unresolved"])
+async def test_every_fallback_is_flagged_with_its_reason(monkeypatch, services, loop, expected):
+    use_loop(monkeypatch, services, loop)
+    signup = await run(services)
+    assert expected in signup["fallback_reason"]
+    row = next(c for c in db.list_calls(signup["id"]) if c["kind"] == "fallback")
+    assert expected in row["note"]
+
+
+async def test_a_good_report_isnt_flagged(monkeypatch, services):
+    use_loop(monkeypatch, services, Loop())
+    services.llm = StubLLM(output("recruiting", target_role="Backend Engineer"))
+    assert "fallback_reason" not in await run(services)
+
+
+async def test_the_basic_builder_on_purpose_isnt_a_fallback(services):
+    assert "fallback_reason" not in await run(services)
+
+
+async def test_a_fallback_shows_in_the_summary_kpis_and_sales_brief(monkeypatch, services):
+    from app import kpis
+    from app.delivery.slack import blocks
+    from app.pipeline.run import summary
+
+    use_loop(monkeypatch, services, Loop(error=RuntimeError("loop blew up")))
+    services.llm = StubLLM(output("recruiting", target_role="Backend Engineer"))
+    signup = await run(services)
+    assert summary(signup)["fallback"]
+    assert kpis.compute()["fallbacks"] == 1
+    assert "loop blew up" in signup["brief"]["fallback"]
+    assert any("Basic profile only" in str(block) for block in blocks(signup["brief"]))
+
+
+async def test_a_signups_own_email_never_mentions_a_fallback(monkeypatch, services):
+    use_loop(monkeypatch, services, Loop(error=RuntimeError("loop blew up")))
+    services.llm = StubLLM(output("recruiting", target_role="Backend Engineer"))
+    signup = await run(services)
+    assert "loop blew up" not in signup["email_html"] and "fallback" not in signup["email_html"].lower()
+
+
+# ---- Queuing ----
+
+
+async def signups_at_once(services, count):
+    emails = [f"person{i}@brand-new-startup.xyz" for i in range(count)]
+    return await asyncio.gather(*(run(services, email, "Noor Khan") for email in emails))
+
+
+class CountingLoop(Loop):
+    running = 0
+    most = 0
+
+    async def build_report(self, client, ctx, email, name, persona):
+        CountingLoop.running += 1
+        CountingLoop.most = max(CountingLoop.most, CountingLoop.running)
+        await asyncio.sleep(0.05)
+        CountingLoop.running -= 1
+        return report_for(email)
+
+
+async def test_only_one_agent_runs_at_a_time(monkeypatch, services):
+    CountingLoop.most = 0
+    use_loop(monkeypatch, services, CountingLoop())
+    await signups_at_once(services, 3)
+    assert CountingLoop.most == 1, "a shared balance can't tell two runs apart"
+
+
+async def test_waiting_in_the_queue_doesnt_use_up_the_time_limit(monkeypatch, services):
+    """Three signups in 80 seconds lost all three reports, because the queue counted against the limit."""
+    use_loop(monkeypatch, services, CountingLoop())
+    monkeypatch.setattr(services.settings, "profile_timeout_s", 0.1)  # Longer than one run, shorter than three.
+    results = await signups_at_once(services, 3)
+    assert not [s for s in results if s.get("fallback_reason")]
+
+
+async def test_a_full_queue_falls_back_straight_away_and_says_so(monkeypatch, services):
+    use_loop(monkeypatch, services, CountingLoop())
+    monkeypatch.setattr(services.settings, "report_queue_max", 1)
+    results = await signups_at_once(services, 4)
+    waited_out = [s for s in results if "already waiting" in s.get("fallback_reason", "")]
+    assert len(waited_out) == 2
+
+
+async def test_the_fallback_picks_the_job_at_the_emails_company(services):
+    """A real profile listed a council seat first, and the sales brief called that their job."""
+    simulator = services.client.http._transport
+    real_enrich = simulator.routes["/person/enrich"]
+
+    def two_roles(body):
+        response = real_enrich(body)
+        data = response.json()
+        data[0]["matches"][0]["person_data"]["experience"]["employment_details"]["current"] = [
+            {"name": "Forbes", "title": "Council Member", "company_website_domain": "forbes.com"},
+            {"name": "HireFast", "title": "VP Engineering", "company_website_domain": "hirefast.in"},
+        ]
+        return httpx.Response(200, json=data, headers=dict(response.headers))
+
+    simulator.routes["/person/enrich"] = two_roles
+    signup = await run(services, "priya@hirefast.in", "Priya Sharma")
+    assert signup["person"]["title"] == "VP Engineering"
+    assert signup["person"]["employer"] == "HireFast"

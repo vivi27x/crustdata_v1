@@ -271,11 +271,6 @@ async def test_no_report_raises_so_the_basic_builder_takes_over(live_client, mon
     assert run_ctx.ledger.spent == 1.5
 
 
-async def test_only_one_agent_runs_at_a_time(live_client):
-    await asyncio.gather(*(react_profiles.build_report(live_client, ctx(), "a@b.co", "A", SUPABASE) for _ in range(3)))
-    assert FakeAgent.most_at_once == 1, "a shared balance can't tell two runs apart"
-
-
 async def test_a_missing_key_never_stops_the_server(live_client, monkeypatch):
     def missing_key(**_):
         raise SystemExit("CRUSTDATA_API_KEY is missing from .env")

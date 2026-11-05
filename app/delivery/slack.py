@@ -26,6 +26,8 @@ def blocks(brief: dict[str, Any]) -> list[dict[str, Any]]:
         {"type": "header", "text": {"type": "plain_text", "text": f"High fit: {brief['who']}"[:HEADER_LIMIT]}},
         _section(f"*Why*\n{reasons}"),
     ]
+    if brief.get("fallback"):
+        sections.append(_section(f"*Basic profile only*\n{brief['fallback']}. Check the details before acting on this."))
     if brief.get("match_note"):
         sections.append(_section(f"*Identity*\n{brief['match_note']}"))
     if brief.get("credits_per_month") is not None:

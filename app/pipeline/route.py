@@ -35,7 +35,9 @@ def freshest_signal(rows: list[dict[str, Any]]) -> str:
     return max(candidates, key=lambda item: item[0])[1]
 
 
-def build_brief(person: Person, company: Company, decision: Decision, outcome: QueryOutcome, email: str) -> dict[str, Any]:
+def build_brief(
+    person: Person, company: Company, decision: Decision, outcome: QueryOutcome, email: str, fallback: str = ""
+) -> dict[str, Any]:
     runs_on_credits = decision.playbook in (Playbook.RECRUITING, Playbook.GTM)
     estimate = estimate_credits(decision.playbook, company) if runs_on_credits else None
     title = f", {person.title}" if person.title else ""
@@ -46,6 +48,7 @@ def build_brief(person: Person, company: Company, decision: Decision, outcome: Q
         "playbook": decision.playbook.value,
         "reasons": [r.to_dict() for r in decision.reasons],
         "match_note": person.match_note,
+        "fallback": fallback,
         "credits_per_month": estimate.credits_per_month if estimate else None,
         "assumptions": estimate.assumptions if estimate else [],
         "freshest": freshest_signal(outcome.rows),

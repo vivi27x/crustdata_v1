@@ -57,33 +57,70 @@ def charge_for_report(ctx: RunContext, report: profile_doc.Report, spent_before:
         ))
 
 
+def mark_fallback(ctx: RunContext, why: str) -> None:
+    """Falling back is safe but thinner, so people need to see it happened, and why."""
+    db.update_signup(ctx.signup_id, fallback_reason=why)
+    signup = db.get_signup(ctx.signup_id) if ctx.signup_id else None
+    if signup:
+        events.publish("signup", summary(signup))
+    events.publish("call", db.log_call(
+        signup_id=ctx.signup_id, kind="fallback", endpoint="fallback to basic profile", note=f"{why}, so the basic builder took over"[:160],
+    ))
+
+
+def why_no_report(exc: Exception, limit: float) -> str:
+    if isinstance(exc, TimeoutError):
+        return f"the profile agent ran out of time ({limit:.0f} s)"
+    if isinstance(exc, ImportError):
+        return "the profile agent isn't available"
+    if isinstance(exc, profile_doc.ReportError):
+        return f"its report couldn't be used: {exc}"
+    return f"the profile agent failed: {type(exc).__name__}: {exc}"
+
+
+async def run_agent(
+    s: Services, ctx: RunContext, email: gates.Email, name: str, persona: VendorPersona, key: str
+) -> profile_doc.Report:
+    ahead = s.reports_in_progress - 1
+    if ahead:
+        agent_note(ctx, "profile report", f"waiting for the profile agent, {ahead} ahead")
+    async with s.agent_turn:
+        spent_before = ctx.ledger.spent
+        agent_note(ctx, "profile report", "profile agent started")
+        builder = importlib.import_module("app.pipeline.react_profiles")
+        async with asyncio.timeout(s.settings.profile_timeout_s):  # Starts here, so queuing costs nothing.
+            raw = await builder.build_report(s.client, ctx, email.lookup, name, persona)
+    report = profile_doc.parse(raw, email.lookup)
+    charge_for_report(ctx, report, spent_before)
+    db.cache_set(key, raw)
+    agent_note(ctx, "profile report", f"report {'resolved' if report.resolved else 'unresolved'}: {report.matched_on or 'no match line'}"[:160])
+    return report
+
+
 async def read_report(
     s: Services, ctx: RunContext, email: gates.Email, name: str, persona: VendorPersona
 ) -> profile_doc.Report | None:
-    """Gets the loop's report. Any failure returns None, and the basic builder carries on.
+    """Gets the loop's report. Any failure is flagged and returns None, and the basic builder carries on.
 
     Reports are cached, so a rerun is instant and never pays twice. That also lets a demo use a
     report that was built ahead of time.
     """
     key = f"report:{email.dedupe_key}"  # The research doesn't change per vendor.
     cached = db.cache_get(key)
-    spent_before = ctx.ledger.spent
-    try:
-        if cached is not None:
-            agent_note(ctx, "profile report", "used a saved report, 0 credits")
-            return profile_doc.parse(cached, email.lookup)
-        agent_note(ctx, "profile report", "profile agent started")
-        builder = importlib.import_module("app.pipeline.react_profiles")
-        async with asyncio.timeout(s.settings.profile_timeout_s):
-            raw = await builder.build_report(s.client, ctx, email.lookup, name, persona)
-        report = profile_doc.parse(raw, email.lookup)
-    except Exception as exc:  # noqa: BLE001 - a bad report must not cost the signup their email.
-        agent_note(ctx, "profile report", f"no usable report ({type(exc).__name__}: {exc}), so the basic builder took over"[:160])
+    if cached is not None:
+        agent_note(ctx, "profile report", "used a saved report, 0 credits")
+        return profile_doc.parse(cached, email.lookup)
+    if s.reports_in_progress > s.settings.report_queue_max:
+        mark_fallback(ctx, f"{s.reports_in_progress} signups were already waiting for the profile agent")
         return None
-    charge_for_report(ctx, report, spent_before)
-    db.cache_set(key, raw)
-    agent_note(ctx, "profile report", f"report {'resolved' if report.resolved else 'unresolved'}: {report.matched_on or 'no match line'}"[:160])
-    return report
+    s.reports_in_progress += 1
+    try:
+        return await run_agent(s, ctx, email, name, persona, key)
+    except Exception as exc:  # noqa: BLE001 - a bad report must not cost the signup their email.
+        mark_fallback(ctx, why_no_report(exc, s.settings.profile_timeout_s))
+        return None
+    finally:
+        s.reports_in_progress -= 1
 
 
 async def stop_on_identity(s: Services, signup_id: str, email: gates.Email, person: Person, persona: VendorPersona) -> bool:
@@ -115,6 +152,7 @@ def summary(signup: dict[str, Any]) -> dict[str, Any]:
         "credits": round(db.credits_for(signup["id"]), 2),
         "sandbox_credits": round(db.credits_for(signup["id"], kind="sandbox"), 2),
         "ttfr_ms": signup.get("ttfr_ms"),
+        "fallback": signup.get("fallback_reason", ""),
         "created_at": signup["created_at"],
     }
 
@@ -240,7 +278,8 @@ async def route_signup(
     outcome: QueryOutcome, persona: VendorPersona,
 ) -> None:
     if route.is_high_fit(s.settings, decision, company, persona):
-        brief = route.build_brief(person, company, decision, outcome, to)
+        fallback = (db.get_signup(signup_id) or {}).get("fallback_reason", "")
+        brief = route.build_brief(person, company, decision, outcome, to, fallback)
         slack_status, detail = await s.slack.post(brief)
         delivery_note(signup_id, "slack", slack_status, detail)
         set_state(
@@ -320,6 +359,8 @@ async def run_signup(s: Services, signup_id: str) -> None:
         ctx.ledger.raise_cap(settings.budget_standard)
         set_state(signup_id, Status.RESEARCHING)
         report = await read_report(s, ctx, email, name, persona)
+    if report is not None and not report.resolved:
+        mark_fallback(ctx, "the profile agent couldn't identify them")
     if report is not None:
         person, company = profile_doc.apply(report, person, company, email.domain, gates.is_freemail(email.domain))
         db.update_signup(

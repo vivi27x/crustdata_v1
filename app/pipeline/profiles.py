@@ -14,7 +14,8 @@ The loop lives in `app/pipeline/react_profiles.py` and is turned on with PROFILE
 Rules for the loop:
 - Keep the front-matter keys, section headings and `[tool · field · date]` citations, because
   `profile_doc.py` reads them. A report for a different email is rejected.
-- Finish inside PROFILE_TIMEOUT_S (180 s), or the basic builder takes over.
+- Finish inside PROFILE_TIMEOUT_S (240 s from when its turn starts), or the basic builder takes over,
+  and the signup is flagged as having fallen back.
 - Use `client.post(..., ctx)` for Crustdata calls, so they show in the live call log. Whatever it
   spends outside that must be in `crustdata_credits`, because the signup gets charged the difference.
 """
@@ -31,6 +32,7 @@ from app.models import Company, Person, dig
 from app.personas import VendorPersona
 from app.pipeline.context import add_context
 from app.pipeline.gates import Email, is_freemail
+from app.pipeline.profile_doc import same_site
 
 ROLE_ADDRESSES = {
     "admin", "billing", "careers", "contact", "dev", "founders", "hello", "help", "hi", "hr", "info", "jobs",
@@ -206,7 +208,20 @@ def _schools(entries: Any) -> list[str]:
     return [s for s in schools if s][:2]
 
 
-async def _enrich_person(client: CrustdataClient, ctx: RunContext, person: Person) -> None:
+def _main_role(data: dict[str, Any], company: Company) -> dict[str, Any]:
+    """People list several current roles, and the first can be a council seat. Their job is the one here."""
+    current = dig(data, "experience", "employment_details", "current", default=[])
+    roles = [role for role in (current if isinstance(current, list) else [current]) if isinstance(role, dict)]
+    for role in roles:
+        if same_site(str(role.get("company_website_domain") or ""), company.domain):
+            return role
+    for role in roles:
+        if company.name and company.name.lower() in str(role.get("name") or "").lower():
+            return role
+    return roles[0] if roles else {}
+
+
+async def _enrich_person(client: CrustdataClient, ctx: RunContext, person: Person, company: Company) -> None:
     body = {"professional_network_profile_urls": [person.profile_url], "fields": ENRICH_FIELDS}
     try:
         response = await client.post("/person/enrich", body, ctx, estimate=1.0, cache=True, note="full profile")
@@ -221,7 +236,7 @@ async def _enrich_person(client: CrustdataClient, ctx: RunContext, person: Perso
         return
 
     profile = data.get("basic_profile") or {}
-    current = dig(data, "experience", "employment_details", "current", default={})
+    current = _main_role(data, company)
     person.enriched = True
     person.headline = profile.get("headline") or person.headline
     person.title = dig(current, "title", default="") or profile.get("current_title") or person.title
@@ -253,7 +268,7 @@ async def deepen(
 ) -> None:
     """The fallback profile: fills in both records after the gates pass."""
     if person.matched and person.profile_url:
-        await _enrich_person(client, ctx, person)
+        await _enrich_person(client, ctx, person, company)
     if person.status != "redacted":
         await research_company(client, ctx, person, company)
 

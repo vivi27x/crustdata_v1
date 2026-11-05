@@ -127,6 +127,8 @@ def main() -> None:
         for attempt in result.get("attempts") or []:
             print(f"  {attempt['label']}: {attempt['result_count']} of {attempt['total_count']}, {attempt['credits']} credits")
         print(f"  pills: {[p['label'] for p in result.get('pills') or []]}")
+        if result.get("fallback_reason"):
+            print(f"\n== FELL BACK to the basic profile: {result['fallback_reason']}")
         print(f"\n== Sales: {result.get('sales_alert')}. Email status: {result.get('email_status')} ({result.get('email_detail')})")
         html = result.get("email_html") or ""
         path = OUT / f"{args.persona}.html"

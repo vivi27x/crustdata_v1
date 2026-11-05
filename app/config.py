@@ -24,10 +24,11 @@ class Settings(BaseSettings):
     anthropic_workspace_id: str = ""
     vendor_persona: str = "crustdata"
     profile_builder: str = "basic"  # basic | react
+    fast_path: bool = True  # A clear name match skips the agent. Off runs the agent on everyone.
     profile_timeout_s: float = 240.0  # One agent run, from when its turn starts. Queuing doesn't count.
     report_queue_max: int = 3  # Signups waiting behind the running agent, before we stop queuing them.
     llm_model: str = "claude-opus-5-5"
-    llm_timeout_s: float = 15.0
+    llm_timeout_s: float = 25.0  # The output now includes a starter spec, so it runs longer.
 
     # Delivery. Both are off by default: nothing leaves the app until someone opts in.
     email_api_key: str = ""

@@ -41,7 +41,6 @@ LOG_OUTPUT = 20_000  # characters of each tool result kept in run.json
 # Every Crustdata source that can say something about a person or their employer. Each must be
 # called, or skipped with a reason, before the file is saved.
 REQUIRED = {
-    "person_identify": "reverse lookup on the email (1 credit if matched; may be a 403 on this key)",
     "person_search": "find the profile: name plus the email's domain as employer or school",
     "person_enrich": "full profile, with dev_platform_profiles and research_profiles",
     "company_identify": "resolve the email's domain or the current employer to a company id (free)",
@@ -51,7 +50,7 @@ REQUIRED = {
     "web_search_live": "Crustdata's own web search, with sources set (web, news, scholar-articles, ai)",
 }
 ENDPOINT = {
-    "person_identify": "/person/identify", "person_search": "/person/search", "person_enrich": "/person/enrich",
+    "person_search": "/person/search", "person_enrich": "/person/enrich",
     "company_identify": "/company/identify", "company_enrich": "/company/enrich", "job_search": "/job/search",
     "social_post_search": "/social_post/search", "web_search_live": "/web/search/live", "web_enrich_live": "/web/enrich/live",
     "company_search": "/company/search", "dev_platform_enrich": "/person/dev_platform/enrich", "employee_review_enrich": "/company/employee_review/enrich",
@@ -100,7 +99,7 @@ SYSTEM = """You build a profile of a person who just signed up, for another agen
 
 Tools
 - `email_lookup` (free, call it first): the email's domain type, any Gravatar profile, and GitHub commits authored with this email.
-- Crustdata, through the MCP server's `execute` tool, which runs a plain-JavaScript script whose only I/O is `await callTool(name, params)`. Scripts must start with a `// model query:` comment. Use `get_schema` if you're unsure of a tool's fields. Good path: `person_search` on the name plus the email's domain (current employer or school), then `person_enrich` on the profile URL with `dev_platform_profiles` and `research_profiles`, then `company_enrich` by company id for a company (not for a university). Do independent calls together in one script. `person_identify` may be off on this key (a 403). Crustdata's `web_search_live` needs `sources` set, such as ["web"]. Contact data, watcher changes, batch jobs and live people/company/job/social endpoints are blocked. Credits are capped at {max_credits}.
+- Crustdata, through the MCP server's `execute` tool, which runs a plain-JavaScript script whose only I/O is `await callTool(name, params)`. Scripts must start with a `// model query:` comment. Use `get_schema` if you're unsure of a tool's fields. Good path: `person_search` on the name plus the email's domain (current employer or school), then `person_enrich` on the profile URL with `dev_platform_profiles` and `research_profiles`, then `company_enrich` by company id for a company (not for a university). Do independent calls together in one script. Crustdata's `web_search_live` needs `sources` set, such as ["web"]. Contact data, watcher changes, batch jobs and live people/company/job/social endpoints are blocked. Credits are capped at {max_credits}.
 - `WebSearch` and `WebFetch`: the person's homepage, university or company pages, GitHub (api.github.com), research (api.openalex.org, pub.orcid.org) and press. People-search sites, contact brokers and linkedin.com are blocked.
 
 Use Crustdata exhaustively, then the web to fill gaps. These Crustdata tools are all required, each either called or skipped with a reason in `save_user_md`'s `skipped` list (for example, company_enrich and job_search when there is no employer):

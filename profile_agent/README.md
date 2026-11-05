@@ -126,7 +126,6 @@ The file never contains:
 
    | Tool | Gives |
    |---|---|
-   | `person_identify` | Reverse lookup on the email (a 403 on the current key) |
    | `person_search` | The profile, by name plus the email's domain as employer or school |
    | `person_enrich` | The full profile, with GitHub (`dev_platform_profiles`) and papers (`research_profiles`) |
    | `company_identify` | The employer's company id (free) |

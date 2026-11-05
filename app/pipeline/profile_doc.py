@@ -42,6 +42,7 @@ BILLED = re.compile(r"^\|\s*`(/[^`]+)`\s*\|\s*\d+\s*\|\s*([0-9.]+)\s*\|", re.M)
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]*\w")
 PHONE = re.compile(r"(?<![\d-])\+\d[\d\s().-]{7,}\d|\b\d{10}\b")
+PERSONAL_TRAIL = re.compile(r"\b(github|gitlab|commits?|gravatar)\b", re.I)
 
 
 class ReportError(ValueError):
@@ -176,14 +177,28 @@ def same_site(one: str, other: str) -> bool:
     return bool(one and other) and (one == other or one.endswith(f".{other}") or other.endswith(f".{one}"))
 
 
+def same_person(report: Report, person: Person) -> bool:
+    """Did the name check find the same person? Agents often leave the id blank, so names count then."""
+    person_id = str(report.meta.crustdata_person_id or "")
+    if person_id and person.person_id is not None:
+        return person_id == str(person.person_id)
+    return person.matched and report.person_name.strip().lower() == person.name.strip().lower()
+
+
+def work_summary(text: str) -> str:
+    """The report's one-line summary, without the commit trail that sometimes ends up in it."""
+    clauses = [c.strip() for c in re.split(r"(?<=[.;])\s+", text) if c.strip()]
+    kept = [c for c in clauses if not PERSONAL_TRAIL.search(c)]
+    return mask(" ".join(kept))[:MAX_FACT]
+
+
 def identity(report: Report, person: Person, domain: str, personal_email: bool) -> tuple[float, str]:
     """How sure we are this report is about the person who signed up, and how to say so.
 
     The agent can settle on a namesake, so we check what we can before trusting it.
     """
     meta = report.meta
-    person_id = str(meta.crustdata_person_id or "")
-    if person.person_id is not None and person_id == str(person.person_id):
+    if same_person(report, person):
         return BOTH_FOUND_THEM, "identity confirmed: two searches found them"
     if meta.confidence == "confirmed":  # Early reports state this themselves.
         return BOTH_FOUND_THEM, "identity confirmed"
@@ -197,31 +212,35 @@ def identity(report: Report, person: Person, domain: str, personal_email: bool) 
 def apply(
     report: Report, person: Person, company: Company, domain: str, personal_email: bool
 ) -> tuple[Person, Company]:
-    """The report wins when it resolved someone. If it didn't, what the pre-check found stands."""
+    """The report wins when it resolved someone. If it didn't, what the pre-check found stands.
+
+    When both found the same person, a blank in the report keeps what the pre-check knew.
+    """
     if not report.resolved:
         return person, company
     meta = report.meta
     confidence, note = identity(report, person, domain, personal_email)
     places = [part.strip() for part in meta.location.split(",") if part.strip()]
     person_id = str(meta.crustdata_person_id or "")
+    known = person if same_person(report, person) else Person()
     resolved = Person(
         status="matched",
         confidence=confidence,
-        person_id=int(person_id) if person_id.isdigit() else None,
+        person_id=int(person_id) if person_id.isdigit() else known.person_id,
         name=report.person_name,
-        headline=meta.headline,
-        title=meta.current_title,
-        city=places[0] if places else "",
-        country=places[-1] if len(places) > 1 else "",
-        profile_url=meta.linkedin_url,
+        headline=meta.headline or known.headline,
+        title=meta.current_title or known.title,
+        city=places[0] if places else known.city,
+        country=places[-1] if len(places) > 1 else known.country,
+        profile_url=meta.linkedin_url or known.profile_url,
         match_method="report",
         match_note=note,
-        summary=mask(meta.persona)[:MAX_FACT],
-        employer=meta.current_company,
-        employer_domain=meta.company_domain,
+        summary=work_summary(meta.persona),
+        employer=meta.current_company or (company.name if known.matched else ""),
+        employer_domain=meta.company_domain or (company.domain if known.matched else ""),
         extra_evidence=evidence_rows(report),
     )
-    if company.matched and same_site(company.domain, meta.company_domain):
+    if company.matched and (same_site(company.domain, meta.company_domain) or (known.matched and not meta.company_domain)):
         return resolved, company
     company_id = str(meta.crustdata_company_id or "")
     return resolved, Company(

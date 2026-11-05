@@ -4,8 +4,9 @@ Nothing on our key turns an email into a person, so we ask for a name and match 
 people at the email's company.
 
 `find` always runs first: it's cheap, and it stops repeats and clear students before anything
-expensive. After that the ReAct loop's report is the profile, and `deepen` is the fallback for when
-the loop is off, late or wrong.
+expensive. A clear match then takes the fast path through `deepen`, which needs a few seconds. The
+ReAct loop's report handles everyone `find` can't place, and `deepen` also covers the loop being
+off, late or wrong.
 
 The loop lives in `app/pipeline/react_profiles.py` and is turned on with PROFILE_BUILDER=react:
 
@@ -22,6 +23,7 @@ Rules for the loop:
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import re
 from typing import Any
@@ -266,8 +268,15 @@ def _skills(data: dict[str, Any]) -> list[str]:
 async def deepen(
     client: CrustdataClient, ctx: RunContext, person: Person, company: Company, persona: VendorPersona
 ) -> None:
-    """The fallback profile: fills in both records after the gates pass."""
-    if person.matched and person.profile_url:
+    """The profile without the agent. Fills in both records after the gates pass."""
+    enrich = person.matched and bool(person.profile_url)
+    if company.matched:  # Independent calls, so together they only take as long as the slowest.
+        await asyncio.gather(
+            *([_enrich_person(client, ctx, person, company)] if enrich else []),
+            add_context(client, ctx, company),
+        )
+        return
+    if enrich:  # A personal email: the profile is how we learn the employer.
         await _enrich_person(client, ctx, person, company)
     if person.status != "redacted":
         await research_company(client, ctx, person, company)

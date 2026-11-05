@@ -98,18 +98,22 @@ async def run_agent(
 
 
 async def read_report(
-    s: Services, ctx: RunContext, email: gates.Email, name: str, persona: VendorPersona
+    s: Services, ctx: RunContext, email: gates.Email, name: str, persona: VendorPersona, *, saved_only: bool = False
 ) -> profile_doc.Report | None:
     """Gets the loop's report. Any failure is flagged and returns None, and the basic builder carries on.
 
     Reports are cached, so a rerun is instant and never pays twice. That also lets a demo use a
-    report that was built ahead of time.
+    report that was built ahead of time. `saved_only` means we know who this is, so a saved report
+    is welcome but it isn't worth minutes of agent time.
     """
     key = f"report:{email.dedupe_key}"  # The research doesn't change per vendor.
     cached = db.cache_get(key)
     if cached is not None:
         agent_note(ctx, "profile report", "used a saved report, 0 credits")
         return profile_doc.parse(cached, email.lookup)
+    if saved_only:
+        agent_note(ctx, "profile report", "fast path: the name check found them, so the agent isn't needed")
+        return None
     if s.reports_in_progress > s.settings.report_queue_max:
         mark_fallback(ctx, f"{s.reports_in_progress} signups were already waiting for the profile agent")
         return None
@@ -358,7 +362,8 @@ async def run_signup(s: Services, signup_id: str) -> None:
     if settings.profile_builder == "react" and has_something_to_go_on:
         ctx.ledger.raise_cap(settings.budget_standard)
         set_state(signup_id, Status.RESEARCHING)
-        report = await read_report(s, ctx, email, name, persona)
+        known = settings.fast_path and person.matched and person.confidence >= settings.match_confidence_min
+        report = await read_report(s, ctx, email, name, persona, saved_only=known)
     if report is not None and not report.resolved:
         mark_fallback(ctx, "the profile agent couldn't identify them")
     if report is not None:

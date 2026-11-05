@@ -21,6 +21,7 @@ class Settings(BaseSettings):
 
     # Claude
     anthropic_api_key: str = ""
+    anthropic_workspace_id: str = ""
     llm_model: str = "claude-opus-5-5"
     llm_timeout_s: float = 10.0
 

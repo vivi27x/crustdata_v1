@@ -22,7 +22,7 @@ import httpx
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.config import get_settings  # noqa: E402
-from app.playbooks.base import COMPANY_FIELDS, COUNTRY, PERSON_FIELDS, TITLE, cond, person_body  # noqa: E402
+from app.playbooks.base import COMPANY_FIELDS, COUNTRY, INDUSTRY, PERSON_FIELDS, TITLE, cond, person_body  # noqa: E402
 
 ENRICH_FIELDS = ["basic_info", "headcount", "funding", "hiring", "taxonomy"]
 rows: list[tuple[str, str]] = []
@@ -64,7 +64,7 @@ def describe(status: int, data: Any, latency: int, credits: str | None) -> str:
 
 async def balance(http: httpx.AsyncClient) -> Any:
     status, data, *_ = await call(http, "GET", "/account/credits")
-    return data if status == 200 else f"unavailable ({status})"
+    return data.get("account", {}).get("credits") if status == 200 else f"unavailable ({status})"
 
 
 async def main(args: argparse.Namespace) -> None:
@@ -85,10 +85,10 @@ async def main(args: argparse.Namespace) -> None:
         status, data, *_ = await call(http, "GET", "/account/endpoints")
         record("/account/endpoints", f"{status}, {len(str(data))} bytes")
         if status == 200:
-            text = str(data)
-            for needle in ("autocomplete", "/person/identify"):
-                at = text.find(needle)
-                record(f"  entry near {needle}", text[max(0, at - 40): at + 160] if at >= 0 else "not listed")
+            endpoints = {e["path"]: e for e in data.get("endpoints", [])}
+            for path in ("/person/identify", "/person/enrich", "/person/search", "/company/search", "/person/search/autocomplete"):
+                entry = endpoints.get(path, {})
+                record(f"  {path}", f"{entry.get('status', 'not listed')}, {entry.get('effective_rate_limit_rpm')} rpm")
 
         print("Identify")
         record("/company/identify", describe(*(await call(http, "POST", "/company/identify", {"domains": ["stripe.com"]}))[:4]))
@@ -107,7 +107,7 @@ async def main(args: argparse.Namespace) -> None:
         if status == 200 and data and data[0].get("matches"):
             company = data[0]["matches"][0]["company_data"]
             for path in ("headcount.total", "headcount.largest_headcount_country", "headcount.growth_percent.six_months",
-                         "hiring.openings_count", "taxonomy.categories", "basic_info.industries"):
+                         "hiring.openings_count", "taxonomy.categories", "taxonomy.professional_network_industries"):
                 record(f"  {path}", path_present(company, path))
         job_body = {
             "filters": cond("company.basic_info.primary_domain", "=", "stripe.com"),
@@ -122,7 +122,7 @@ async def main(args: argparse.Namespace) -> None:
             ("/person/search/autocomplete", TITLE, "Senior Backend Engineer"),
             ("/person/search/autocomplete", "basic_profile.location.city", "Bangalore"),
             ("/person/search/autocomplete", COUNTRY, "India"),
-            ("/company/search/autocomplete", "basic_info.industries", "SaaS"),
+            ("/company/search/autocomplete", INDUSTRY, "Software"),
             ("/company/search/autocomplete", "locations.country", "India"),
         ]
         for path, field, query in probes:
@@ -158,8 +158,6 @@ async def main(args: argparse.Namespace) -> None:
         }
         status, data, latency, credits, _ = await call(http, "POST", "/company/search", company_body)
         record("/company/search with growth filter", describe(status, data, latency, credits))
-        if status == 200 and data.get("companies"):
-            record("  growth keys returned", data["companies"][0].get("headcount", {}).get("growth_percent"))
 
         record("Credit balance after", await balance(http))
 

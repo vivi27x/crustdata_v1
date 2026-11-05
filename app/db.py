@@ -234,6 +234,10 @@ def cache_get(key: str) -> Any | None:
     return json.loads(row["value"]) if row else None
 
 
+def cache_keys() -> list[str]:
+    return [row["key"] for row in _execute("SELECT key FROM cache").fetchall()]
+
+
 def cache_set(key: str, value: Any) -> None:
     _execute(
         "INSERT OR REPLACE INTO cache (key, value, created_at) VALUES (?, ?, ?)",

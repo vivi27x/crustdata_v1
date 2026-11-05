@@ -117,6 +117,7 @@ class Company:
     description: str = ""
     company_type: str = ""
     industries: list[str] = field(default_factory=list)
+    industries_cited: tuple[str, str] = ("company/identify", "basic_info.industries")
     headcount: int | None = None
     headcount_growth_6m: float | None = None
     funding_total: float | None = None

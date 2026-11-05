@@ -6,7 +6,7 @@ Compiled 4-5 Nov 2026 from docs.crustdata.com. Defaults may differ on our keys: 
 - Base URL `https://api.crustdata.com`. Headers on every call: `Authorization: Bearer <key>`, `x-api-version: 2025-11-01`, `content-type: application/json`.
 - Every response carries an `X-Credits-Used` header.
 - Free account calls: `GET /account/endpoints` (access, field permissions, rate limits, prices) and `GET /account/credits` (balance, recurring grant, refresh date).
-- MCP server: `https://mcp.crustdata.com/mcp` (streamable HTTP; OAuth or API key). There is also a Claude Code plugin, a Codex plugin and a CLI.
+- MCP server: `https://install.crustdata.com/mcp` (streamable HTTP; OAuth or API key). There is also a Claude Code plugin, a Codex plugin and a CLI.
 - Docs index for agents: `https://static-assets.crustdata.com/llms.txt` (the docs-domain `/llms.txt` lists only a subset). Append `.md` to any docs URL for markdown.
 
 ## Endpoints we use
@@ -19,7 +19,7 @@ Compiled 4-5 Nov 2026 from docs.crustdata.com. Defaults may differ on our keys: 
 | People search | POST /person/search | 0.03 per result + premium groups | 30 |
 | Company search | POST /company/search | 0.03 per result + premium groups | 30 |
 | Job postings | POST /job/search | 0.03 per result | 30 |
-| Autocomplete (person / company / job) | POST /{dataset}/search/autocomplete | free | 300 on the rate-limits page, 45 on the API reference: throttle at 45 until `/account/endpoints` confirms |
+| Autocomplete (person / company / job) | POST /{dataset}/search/autocomplete | free | 300 (`/account/endpoints`). The 45 on the API reference belongs to the disabled `/professional_network/search/autocomplete` |
 | Web search | POST /web/search/live | 1 per query | 10 |
 | Web fetch (up to 10 URLs) | POST /web/enrich/live | 1 per page | 10 |
 | Watchers | /watch/{dataset}/... | first run free (baseline up to 5 matches); then per new or changed record | 10 per path |
@@ -83,14 +83,26 @@ Defaults are in the table above; the window is sliding, not fixed. Spread traffi
 The credits page says "Balance deduction rounds a fractional cost up to the next whole credit", while `X-Credits-Used` reports the exact decimal. If that applies per call, a 5.45-credit signup really deducts about 7 (1 + 2 + 1 + 3). Test it by reading `/account/credits` before and after a fractional call.
 
 ## Verified on our key
-`uv run python scripts/probe_api.py --yes --email <real work email>` prints this table. Not run yet: we have no key.
+Measured on 5 Nov 2026 with `scripts/probe_api.py` and `/account/endpoints`, which lists every endpoint, field, rate limit and price for a key.
 
 | Check | Result |
 |---|---|
-| `/person/identify` enabled? | |
-| Credit balance on the hackathon key | |
-| Person-search semantic syntax that works | |
-| Fractional credits rounded up per call? | |
-| Latency: identify / enrich / search | |
-| Autocomplete: "NodeJS" snaps to? "SaaS" snaps to? | |
-| Rate-limit headers seen | |
+| `/person/identify` enabled? | **No: 403 `permission_error`.** Enabled per account on request. `/person/enrich` takes profile URLs only, so nothing else turns an email into a person |
+| Credit balance on the hackathon key | 15,192 with the promo-code key. Its `/person/identify` is also disabled |
+| Fractional credits rounded up per call? | No. Enrich (2) plus jobs (0.03) moved the balance from 231.97 to 229.94 exactly |
+| Latency | Company identify 0.4-1 s, company enrich 1.3-1.8 s, person search and job search 0.3-0.4 s, autocomplete 0.3 s |
+| Autocomplete | "Bangalore" gives `Bangalore Rural` first, then `Bangalore`. "SaaS" gives nothing on `taxonomy.professional_network_industry` but matches on `taxonomy.categories` |
+| Rate-limit headers seen | `x-ratelimit-limit: 30`, `x-ratelimit-remaining`, `x-ratelimit-reset: 60` |
+| `/web/search/live` | Works. `sources: ["scholar-articles"]` returned 503 `service_unavailable` on 4 of 4 tries, at no charge |
+| Person-search semantic syntax | Not tested. We don't use it |
+
+### Where the live API differs from what we assumed
+| Topic | Real behaviour |
+|---|---|
+| Person search `fields` | `updated_at` is refused. Use `metadata.updated_at`. Identify still returns a top-level `updated_at` |
+| `current` in person search | Always a list, even for one role |
+| `basic_info.industries` | Returned by identify and accepted as a search filter. Refused in search `fields`, absent from enrich, and autocomplete gives nothing for it. Use `taxonomy.professional_network_industry` |
+| Company search price | 0.03 per row, plus per group, once to filter and once to receive: `headcount` 0.2, `taxonomy` 0.1, `funding` 0.2, `hiring` 0.2 |
+| `headcount.largest_headcount_country` | An ISO code such as `IND`, not a name. Person search filters on names |
+| Job `location.raw` | Can be a bare city, such as `Bengaluru`, with no country |
+| `recently_changed_jobs` | Filter on that bare name. `experience.recently_changed_jobs` is refused as a filter |

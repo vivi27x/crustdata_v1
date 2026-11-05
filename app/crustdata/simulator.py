@@ -197,6 +197,21 @@ def _project(row: dict[str, Any], fields: list[str]) -> dict[str, Any]:
     return out
 
 
+def _size_range(headcount: int) -> str:
+    for low, high in ((1, 10), (11, 50), (51, 200), (201, 500), (501, 1000), (1001, 5000)):
+        if headcount <= high:
+            return f"{low}-{high}"
+    return "5001+"
+
+
+def _company_cost(filter_paths: list[str], fields: list[str]) -> float:
+    """Measured on the real API: charged once to filter on a group and once to receive it."""
+    premium = {"taxonomy": 0.1, "headcount": 0.2, "funding": 0.2, "hiring": 0.2}
+    filtered = {p.split(".")[0] for p in filter_paths}
+    received = {p.split(".")[0] for p in fields}
+    return 0.03 + sum(premium.get(g, 0) for g in filtered) + sum(premium.get(g, 0) for g in received)
+
+
 def _premium_groups(paths: list[str]) -> set[str]:
     return {p.split(".")[0] for p in paths} & {"experience", "education", "skills"}
 
@@ -236,7 +251,7 @@ class World:
             self.people.append({
                 "crustdata_person_id": 100000 + index,
                 "recently_changed_jobs": rng.random() < 0.18,
-                "updated_at": f"2026-{rng.randint(8, 10):02d}-{rng.randint(1, 28):02d}T08:00:00Z",
+                "metadata": {"updated_at": f"2026-{rng.randint(8, 10):02d}-{rng.randint(1, 28):02d}T08:00:00Z"},
                 "basic_profile": {
                     "name": f"{first} {last}", "headline": f"{title} at {employer['name']}", "current_title": title,
                     "location": {"city": city, "country": country, "full_location": f"{city}, {country}", "raw": f"{city}, {country}"},
@@ -257,16 +272,20 @@ class World:
             "basic_info": {
                 "crustdata_company_id": c["id"], "name": c["name"], "primary_domain": domain, "all_domains": [domain],
                 "website": f"https://{domain}/", "description": c["description"], "company_type": c["company_type"],
-                "employee_count_range": "11-50", "industries": c["industries"],
+                "employee_count_range": _size_range(c["headcount"]), "industries": c["industries"],
             },
             "headcount": {
                 "total": c["headcount"],
-                "largest_headcount_country": c["country"],
+                "largest_headcount_country": {"India": "IND", "United States": "USA"}.get(c["country"], c["country"]),
                 "growth_percent": {**growth, "6m": growth.get("six_months")},
             },
             "funding": c["funding"],
             "hiring": {"openings_count": c["openings"], "recent_titles_csv": ",".join(j[0] for j in c["jobs"])},
-            "taxonomy": {"professional_network_industry": c["industries"][0], "categories": c["industries"]},
+            "taxonomy": {
+                "professional_network_industry": c["industries"][0],
+                "professional_network_industries": c["industries"],
+                "categories": c["industries"],
+            },
             "locations": {"country": c["country"], "city": c["city"], "headquarters": f"{c['city']}, {c['country']}"},
             "_jobs": c["jobs"],
         }
@@ -380,7 +399,7 @@ class SimulatorTransport(httpx.AsyncBaseTransport):
         problem = self._validate_filters(filters)
         if problem:
             return problem
-        bad = [f for f in fields if f in FILTER_ONLY_FIELDS]
+        bad = [f for f in fields if f in FILTER_ONLY_FIELDS or f == "updated_at"]
         if bad:
             return _error(400, "invalid_request", f"Invalid fields: {bad}")
         hits = [p for p in self.world.people if not filters or _matches(filters, p)]
@@ -430,6 +449,8 @@ class SimulatorTransport(httpx.AsyncBaseTransport):
                 credits += 2
                 data = {"crustdata_company_id": company["crustdata_company_id"]}
                 data.update({g: company[g] for g in groups if g in company})
+                if "basic_info" in data:  # Real enrich omits this. Identify and search filters still know it.
+                    data["basic_info"] = {k: v for k, v in data["basic_info"].items() if k != "industries"}
             rows.append({
                 "matched_on": domain, "match_type": "domain",
                 "matches": [{"confidence_score": 1, "company_data": data}] if data else [],
@@ -441,13 +462,16 @@ class SimulatorTransport(httpx.AsyncBaseTransport):
         problem = self._validate_filters(filters)
         if problem:
             return problem
+        if "basic_info.industries" in fields:  # A filter alias on the real API, not a field.
+            return _error(400, "invalid_request", "Invalid fields: basic_info.industries")
         hits = [c for c in self.world.companies if not filters or _matches(filters, c)]
         limit = int(body.get("limit", 20))
         page = hits[:limit]
+        filter_paths = [c["field"] for c in _walk_conditions(filters)] if filters else []
         return self._ok({
             "companies": [_project(c, fields) | {"crustdata_company_id": c["crustdata_company_id"]} for c in page],
             "next_cursor": None, "total_count": len(hits),
-        }, 0.03 * len(page))
+        }, _company_cost(filter_paths, fields) * len(page))
 
     # ---- jobs, autocomplete, web ----
 
@@ -469,6 +493,8 @@ class SimulatorTransport(httpx.AsyncBaseTransport):
 
     @staticmethod
     def _autocomplete(body: dict[str, Any], rows: list[dict[str, Any]]) -> httpx.Response:
+        if body["field"] == "basic_info.industries":  # A filter alias only; real autocomplete returns nothing.
+            return httpx.Response(200, json={"suggestions": []}, headers={"x-credits-used": "0"})
         query = body["query"].lower().strip()
         aliases = {"bangalore": "bengaluru", "usa": "united states", "uk": "united kingdom"}
         query = aliases.get(query, query)
@@ -478,7 +504,7 @@ class SimulatorTransport(httpx.AsyncBaseTransport):
                 if isinstance(value, str) and all(word in value.lower() for word in query.split()):
                     counts[value] += 1
         ordered = sorted(counts, key=lambda v: (v.lower() != query, -counts[v]))
-        suggestions = [{"value": v} for v in ordered[: int(body.get("limit", 20))]]
+        suggestions = [{"value": v, "document_count": counts[v]} for v in ordered[: int(body.get("limit", 20))]]
         return httpx.Response(200, json={"suggestions": suggestions}, headers={"x-credits-used": "0"})
 
     @staticmethod

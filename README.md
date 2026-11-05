@@ -74,14 +74,15 @@ cp .env.example .env    # Then fill it in
 uv run python scripts/probe_api.py --yes --email you@yourcompany.com
 ```
 
-The probe checks our assumptions against the real API and prints the table for `docs/crustdata-api.md`. It spends about 5 credits.
+The probe checks our assumptions against the real API and prints the table for `docs/crustdata-api.md`. It spends about 5 credits. `/person/identify` is enabled per account, so ask Crustdata to turn it on: without it, personal emails can't be identified and those signups get the three buttons.
 
 | Setting | Purpose |
 |---|---|
 | `CRUSTDATA_MODE` | `sim`, `live`, `record` or `replay` |
 | `CRUSTDATA_API_KEY` | Your Crustdata key |
 | `ANTHROPIC_API_KEY`, `LLM_MODEL` | Claude. Without a key, the rules classifier runs |
-| `EMAIL_LIVE`, `EMAIL_API_KEY`, `EMAIL_FROM`, `EMAIL_ALLOWLIST` | Resend. Real sends go only to allowlisted addresses; `*` allows anyone |
+| `ANTHROPIC_WORKSPACE_ID` | Only for a key that isn't scoped to a workspace |
+| `EMAIL_LIVE`, `EMAIL_API_KEY`, `EMAIL_FROM`, `EMAIL_ALLOWLIST` | Resend. Real sends go only to allowlisted addresses |
 | `SLACK_LIVE`, `SLACK_WEBHOOK_URL` | Sales cards |
 | `APP_BASE_URL` | The public URL used in sandbox links |
 | `DEMO_PASSWORD` | Basic auth for the dashboard (user `demo`). Set this on any public host, because signups spend credits |

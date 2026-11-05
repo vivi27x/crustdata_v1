@@ -34,17 +34,20 @@ def is_researcher(person: Person) -> bool:
     return bool(ACADEMIC.search(f"{person.headline} {person.title}"))
 
 
-def first_evidence(table: EvidenceTable, source: str, field: str) -> Evidence | None:
-    return next((e for e in table.items if e.source == source and e.field == field), None)
+def first_evidence(table: EvidenceTable, field: str) -> Evidence | None:
+    return next((e for e in table.items if e.field == field), None)
 
 
 def _location_parts(location: str) -> tuple[str, str]:
-    """Splits 'Bengaluru, Karnataka, India' into city and country."""
+    """Splits 'Bengaluru, Karnataka, India' into city and country. A lone 'Bengaluru' is a city.
+
+    The country is only a guess ('San Francisco, CA' gives 'CA'). Snapping drops it if it isn't one.
+    """
     parts = [p.strip() for p in location.split(",") if p.strip()]
-    if len(parts) >= 2:
-        city = "" if parts[0].lower() in ("remote", "hybrid") else parts[0]
-        return city, parts[-1]
-    return "", parts[0] if parts else ""
+    if not parts:
+        return "", ""
+    city = "" if parts[0].lower() in ("remote", "hybrid") else parts[0]
+    return city, parts[-1] if len(parts) >= 2 else ""
 
 
 def default_slots(person: Person, company: Company) -> Slots:
@@ -89,11 +92,11 @@ def research_field_from(person: Person) -> str:
 
 def decide_by_rules(person: Person, company: Company, table: EvidenceTable, *, decided_by: str) -> Decision:
     """Used when Claude is unavailable, so it only answers on clear signals."""
-    title_evidence = first_evidence(table, "person/identify", "basic_profile.current_title")
-    headline_evidence = first_evidence(table, "person/identify", "basic_profile.headline")
+    title_evidence = first_evidence(table, "basic_profile.current_title")
+    headline_evidence = first_evidence(table, "basic_profile.headline")
     profile = title_evidence or headline_evidence
     profile_text = f"{person.title} {person.headline}"
-    industry_evidence = first_evidence(table, "company/enrich", "basic_info.industries")
+    industry_evidence = next((e for e in table.items if e.field.endswith("industries")), None)
     jobs = [e for e in table.items if e.source == "job/search"]
     recruiter_jobs = [e for e in jobs if RECRUITER_ROLE.search(e.value)]
     slots = default_slots(person, company)
@@ -189,9 +192,7 @@ async def classify(
         decision.playbook = forced
         decision.confidence = max(decision.confidence, settings.classify_confidence_min)
         if not decision.reasons:
-            profile = first_evidence(table, "person/identify", "basic_profile.headline") or first_evidence(
-                table, "person/identify", "basic_profile.current_title"
-            )
+            profile = first_evidence(table, "basic_profile.headline") or first_evidence(table, "basic_profile.current_title")
             if profile:
                 decision.reasons = [Reason("You do research, so papers in your field are the most useful first result.", [profile])]
     return decision

@@ -30,11 +30,11 @@ RATE_LIMITS = {
     "/company/identify": 30,
     "/company/enrich": 15,
     "/company/search": 30,
-    "/company/search/autocomplete": 45,
+    "/company/search/autocomplete": 300,
     "/person/identify": 30,
     "/person/enrich": 15,
     "/person/search": 30,
-    "/person/search/autocomplete": 45,
+    "/person/search/autocomplete": 300,
     "/job/search": 30,
     "/job/search/autocomplete": 45,
     "/web/search/live": 10,
@@ -200,7 +200,9 @@ class CrustdataClient:
         note: str = "",
     ) -> Response:
         """Raises BudgetExceeded before spending, or a CrustdataError after retries."""
-        cache_key = f"cd:{body_hash(path, body)}"
+        # Simulated answers must never serve a live run that shares this database.
+        source = "sim" if self.settings.uses_simulator else "real"
+        cache_key = f"cd:{source}:{body_hash(path, body)}"
         if cache:
             hit = db.cache_get(cache_key)
             if hit is not None:

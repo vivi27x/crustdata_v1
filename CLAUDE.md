@@ -6,8 +6,8 @@ Built at ContextCon 04 (IIT Kanpur; Crustdata x Y Combinator), theme "Services, 
 
 ## Where we left off
 - Building v1. `docs/spec.md` is the source of truth for the MVP; `docs/build-log.md` records problems, what worked and what didn't, as they happen. Add to it whenever something fails, surprises us or changes the design.
-- Decided: team of 4 or more; FastAPI with Jinja, vanilla JS, SSE and SQLite; Anthropic Python SDK with `claude-opus-5-5` (env `LLM_MODEL`); real Resend email and Slack webhook, always mirrored in the dashboard, with a recipient allowlist; sandbox runs on our key.
-- Still needed from the team: Crustdata, Anthropic and Resend keys, a Slack webhook, a host for one always-on container, and test identities. Until keys exist, `CRUSTDATA_MODE=sim` runs everything against an in-process simulator.
+- Decided: team of up to 4; FastAPI with Jinja, vanilla JS, SSE and SQLite; Anthropic Python SDK with `claude-opus-5-5` (env `LLM_MODEL`); real Resend email and Slack webhook, always mirrored in the dashboard, with a recipient allowlist; sandbox runs on our key.
+- First real run done on 5 Nov: both query playbooks, every gate and a sandbox pill work on real Crustdata data. Blocked on Crustdata enabling `/person/identify` on our key. Our Anthropic key needs `ANTHROPIC_WORKSPACE_ID`. Next: the gtm search loses its industry filter when Claude proposes a non-canonical market. Also needed: a Slack webhook, a host for one always-on container, and test identities. `CRUSTDATA_MODE=sim` still runs everything without keys.
 
 ## Running it
 - App: `uv run uvicorn app.main:app --port 8000`. With no `.env` it runs on the simulator, so no keys are needed.
@@ -16,11 +16,18 @@ Built at ContextCon 04 (IIT Kanpur; Crustdata x Y Combinator), theme "Services, 
 
 ## Hackathon constraints
 - Questions for their engineers are in `docs/spec.md` under "Open questions".
-- Judges ask four questions. Design every feature against them:
-  1. Does the agent take a request all the way to finished work, bringing in a person only for exceptions?
-  2. Does every claim cite its source?
-  3. Does it hold up against messy inputs and unexpected tool responses?
-  4. Does the demo show the result clearly?
+- From the Builder Handbook (the PDF is gitignored):
+  - **Commit history:** coding starts at 11:00 PM on 5 Nov, in a new repo whose commit history starts then. This repo's first commit is 9:59 PM, so it can't be submitted as is. Confirm the way forward with an organiser. Never backdate or rewrite history.
+  - **Agents stay in the room:** during the event, agents talk only to our team and the organisers, never to real people outside. Keep `EMAIL_ALLOWLIST` explicit and never use `*`.
+  - **Team:** up to 4 people.
+  - **Submit by 7:00 AM:** a public repo, the README, one two-minute video link that plays in a private window, a diagram link open to anyone, and every member's details exactly as on the YC registration. Later submissions replace earlier ones.
+  - **Theme:** closest is 9, Revenue: "Answer and route every inbound lead within a minute, without inventing a claim."
+- Judges score as the customer who would buy the service. Design every feature against these (ties go to the first, then the second):
+  1. **End-to-end execution (25):** a real request goes in and finished work comes out. It asks a person only when the answer changes the result.
+  2. **Facts and verification (20):** every fact is right for the day it's used, with reasons and sources. One person or company under two names stays one record. When it can't check a fact, it says so instead of guessing.
+  3. **Robustness and edge cases (20):** messy input, missing fields, tools that time out or return nonsense. After a crash or retry it continues where it stopped and never sends or pays twice.
+  4. **Customer value and idea (20):** a job businesses pay for today, with an approach that isn't obvious.
+  5. **Demo and understanding (15):** the approaches weighed, why this one, what worked and didn't, the hardest case, and what comes next.
 
 ## The pipeline (MVP)
 1. **Intake**: signup event `{email}` (from a signup form or a "simulate signup" button).
@@ -41,11 +48,11 @@ Built at ContextCon 04 (IIT Kanpur; Crustdata x Y Combinator), theme "Services, 
 - Indexed endpoints only. Never call the professional-network live endpoints (`/person|company|job/professional_network/.../live`) or `enrich_realtime`: enterprise-only and slow. Web search and fetch (`/web/search/live`, `/web/enrich/live`) are fine.
 - Always pass `fields`; without it enrich returns basic info only. In person search, `experience`, `education` and `skills` each add 0.1 credits per result to filter on and 0.1 to receive (on top of 0.03), so request the minimum.
 - Log `X-Credits-Used` from every response. Per-signup credit caps: student 1, unknown 1, standard 8. Stop and fall back when a cap would be exceeded.
-- Rate limits (requests/min): company enrich 15; person search, identify, job search 30; web search and fetch 10; autocomplete 300 or 45 (the docs conflict, so throttle at 45 until confirmed). Route every call through one throttled client with exponential backoff and jitter; honour `Retry-After`.
+- Rate limits (requests/min): company enrich 15; person search, identify, job search 30; web search and fetch 10; autocomplete 300 (confirmed by `/account/endpoints`). Route every call through one throttled client with exponential backoff and jitter; honour `Retry-After`.
 - Cache identify and company-enrich results by domain so demo reruns cost nothing.
 - Empty results cost 0 credits. One malformed email in a sync identify call rejects the whole request, so validate first.
-- Not yet verified; test before relying on it: person-search semantic syntax (a `search` block ranks by meaning; `"mode": "hybrid"` is not documented), how fractional credits round per call (the docs say balance deduction rounds up), and whether our key has `/person/identify` enabled. `scripts/probe_api.py` checks these once a key exists.
-- Full notes: `docs/crustdata-api.md`. Crustdata MCP server for this project: `claude mcp add --transport http --scope project crustdata https://mcp.crustdata.com/mcp` (writes `.mcp.json`), then authenticate with `/mcp`.
+- Verified on our key, including the 15,000-credit hackathon key: `/person/identify` is disabled (403) and missing from the handbook's API list, so don't design around it being enabled; fractional credits are not rounded up per call, and company search charges for premium groups, so request only the free fields. `GET /account/endpoints` lists every field, limit and price for free. Person-search semantic syntax is still untested and unused.
+- Full notes: `docs/crustdata-api.md`. Crustdata MCP server for this project: `claude mcp add --transport http --scope project crustdata https://install.crustdata.com/mcp` (writes `.mcp.json`), then authenticate with `/mcp`.
 
 ## Output rules
 - Every inference shown to a signup or to sales cites its evidence: record, field and date (e.g. "3 open recruiter roles, job/search, posted Oct 2026").

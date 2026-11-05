@@ -197,3 +197,63 @@ def test_evidence_skips_empty_values_and_builds_citations():
 ])
 def test_snap_guard(value, suggestion, expected):
     assert looks_like(value, suggestion) is expected
+
+
+def test_company_cost_matches_what_the_real_api_charged():
+    from app.playbooks.base import company_cost_per_result
+
+    size = {"field": "headcount.total", "type": "=>", "value": 50}
+    industry = {"field": "taxonomy.professional_network_industry", "type": "=", "value": "Software Development"}
+    country = {"field": "locations.country", "type": "=", "value": "India"}
+    assert company_cost_per_result({"filters": country, "fields": ["basic_info.name"]}) == 0.03
+    assert company_cost_per_result({"filters": size, "fields": ["basic_info.name"]}) == 0.23
+    assert company_cost_per_result({"filters": size, "fields": ["headcount.total"]}) == 0.43
+    assert company_cost_per_result({"filters": size, "fields": ["taxonomy.professional_network_industry"]}) == 0.33
+    assert company_cost_per_result({"filters": industry, "fields": ["basic_info.name"]}) == 0.13
+
+
+def test_snapping_prefers_the_exact_value_over_the_first_suggestion():
+    from app.pipeline.query import best_suggestion
+
+    # Real autocomplete order from the Crustdata API.
+    assert best_suggestion("Bangalore", [{"value": "Bangalore Rural"}, {"value": "Bangalore"}]) == "Bangalore"
+    assert best_suggestion("india", [{"value": "India"}, {"value": "British Indian Ocean Territory"}]) == "India"
+
+
+def test_snapping_does_not_drift_to_a_narrower_title():
+    from app.pipeline.query import best_suggestion
+
+    suggestions = [
+        {"value": "Engineer", "document_count": 900},
+        {"value": "Senior Security Engineer", "document_count": 40},
+        {"value": "Security Engineer II", "document_count": 90},
+    ]
+    assert best_suggestion("Security Engineer", suggestions) == "Security Engineer II"
+    assert best_suggestion("Quantum Plumber", suggestions) is None
+
+
+@pytest.mark.parametrize("raw,clean", [
+    ("Security Engineer, Privy", "Security Engineer"),
+    ("Account Executive - Enterprise", "Account Executive"),
+    ("Senior Backend Engineer (Payments)", "Senior Backend Engineer"),
+    ("Site Reliability Engineer | Remote", "Site Reliability Engineer"),
+    ("Full-Stack Engineer", "Full-Stack Engineer"),
+    ("", ""),
+])
+def test_job_post_padding_is_removed_from_titles(raw, clean):
+    from app.pipeline.query import strip_padding
+
+    assert strip_padding(raw) == clean
+
+
+@pytest.mark.parametrize("location,parts", [
+    ("Bengaluru, Karnataka, India", ("Bengaluru", "India")),
+    ("Bengaluru", ("Bengaluru", "")),  # Real Greenhouse jobs look like this.
+    ("Remote, India", ("", "India")),
+    ("Remote", ("", "")),
+    ("", ("", "")),
+])
+def test_location_parts_treat_a_lone_place_as_a_city(location, parts):
+    from app.pipeline.classify import _location_parts
+
+    assert _location_parts(location) == parts

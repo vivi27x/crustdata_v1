@@ -76,10 +76,14 @@ class LLM:
         self.fail_next = 0  # Fault drill: force this many failures.
         self.client = client
         if client is None and self.settings.anthropic_api_key:
+            # Only needed for a key that isn't scoped to a workspace.
+            workspace_id = self.settings.anthropic_workspace_id
+            workspace = {"anthropic-workspace-id": workspace_id} if workspace_id else None
             self.client = anthropic.AsyncAnthropic(
                 api_key=self.settings.anthropic_api_key,
                 timeout=self.settings.llm_timeout_s,
                 max_retries=1,
+                default_headers=workspace,
             )
 
     @property

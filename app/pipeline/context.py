@@ -27,6 +27,17 @@ async def add_context(client: CrustdataClient, ctx: RunContext, company: Company
     await _jobs(client, ctx, company)
 
 
+# Enrich gives ISO codes, but person search filters on country names.
+COUNTRY_NAMES = {
+    "ARE": "United Arab Emirates", "AUS": "Australia", "BGD": "Bangladesh", "BRA": "Brazil", "CAN": "Canada",
+    "CHE": "Switzerland", "CHN": "China", "DEU": "Germany", "ESP": "Spain", "FRA": "France",
+    "GBR": "United Kingdom", "IDN": "Indonesia", "IND": "India", "IRL": "Ireland", "ISR": "Israel",
+    "ITA": "Italy", "JPN": "Japan", "KOR": "South Korea", "MEX": "Mexico", "NGA": "Nigeria", "NLD": "Netherlands",
+    "NZL": "New Zealand", "PAK": "Pakistan", "PHL": "Philippines", "POL": "Poland", "SGP": "Singapore",
+    "SWE": "Sweden", "USA": "United States", "VNM": "Vietnam", "ZAF": "South Africa",
+}
+
+
 async def _enrich(client: CrustdataClient, ctx: RunContext, company: Company) -> None:
     try:
         response = await client.post(
@@ -45,11 +56,13 @@ async def _enrich(client: CrustdataClient, ctx: RunContext, company: Company) ->
     info = data.get("basic_info") or {}
     company.description = info.get("description") or company.description
     company.company_type = info.get("company_type") or company.company_type
-    company.industries = (
-        info.get("industries") or dig(data, "taxonomy", "categories", default=[]) or company.industries
-    )
+    industries = dig(data, "taxonomy", "professional_network_industries", default=[])
+    if industries:
+        company.industries = industries
+        company.industries_cited = ("company/enrich", "taxonomy.professional_network_industries")
     company.headcount = dig(data, "headcount", "total")
-    company.country = dig(data, "headcount", "largest_headcount_country", default="") or company.country
+    country = dig(data, "headcount", "largest_headcount_country", default="")
+    company.country = COUNTRY_NAMES.get(country, country) or company.country
     company.headcount_growth_6m = dig(data, "headcount", "growth_percent", "six_months")
     company.funding_total = dig(data, "funding", "total_investment_usd")
     company.funding_round = dig(data, "funding", "last_round_type", default="")
@@ -86,15 +99,17 @@ def _job(listing: dict[str, Any]) -> dict[str, str]:
 def build_evidence(person: Person, company: Company) -> EvidenceTable:
     table = EvidenceTable()
     updated = person.updated_at[:10]
-    table.add("person/identify", "basic_profile.current_title", person.title, updated)
-    table.add("person/identify", "basic_profile.headline", person.headline, updated)
-    table.add("person/identify", "basic_profile.normalized_title.department", person.department, updated)
-    table.add("person/identify", "basic_profile.location", ", ".join(x for x in (person.city, person.country) if x), updated)
+    # A citation must name the call that really returned the fact.
+    source = "person/search" if person.match_method == "name_and_domain" else "person/identify"
+    table.add(source, "basic_profile.current_title", person.title, updated)
+    table.add(source, "basic_profile.headline", person.headline, updated)
+    table.add(source, "basic_profile.normalized_title.department", person.department, updated)
+    table.add(source, "basic_profile.location", ", ".join(x for x in (person.city, person.country) if x), updated)
 
     today = dt.date.today().isoformat()
     if company.matched:
         table.add("company/identify", "basic_info.description", company.description[:240], today)
-        table.add("company/enrich", "basic_info.industries", ", ".join(company.industries), today)
+        table.add(*company.industries_cited, ", ".join(company.industries), today)
         table.add("company/enrich", "headcount.total", company.headcount, today)
         if company.headcount_growth_6m is not None:
             table.add("company/enrich", "headcount.growth_percent.six_months", f"{company.headcount_growth_6m}%", today)

@@ -47,7 +47,8 @@ def _person_from(data: dict[str, Any], *, confidence: float, method: str) -> Per
         city=dig(profile, "location", "city", default=""),
         country=dig(profile, "location", "country", default=""),
         profile_url=dig(data, "social_handles", "professional_network_identifier", "profile_url", default=""),
-        updated_at=str(data.get("updated_at") or ""),
+        # Identify puts this at the top level; search nests it under metadata.
+        updated_at=str(data.get("updated_at") or dig(data, "metadata", "updated_at", default="")),
         match_method=method,
     )
 
@@ -85,7 +86,7 @@ async def _resolve_by_name_and_domain(client: CrustdataClient, ctx: RunContext, 
             {"field": "experience.employment_details.current.company_website_domain", "type": "=", "value": email.domain},
             {"field": "basic_profile.name", "type": "(.)", "value": " ".join(name_part)},
         ]},
-        "fields": ["crustdata_person_id", "basic_profile", "social_handles", "updated_at"],
+        "fields": ["crustdata_person_id", "basic_profile", "social_handles", "metadata.updated_at"],
         "limit": 3,
     }
     try:

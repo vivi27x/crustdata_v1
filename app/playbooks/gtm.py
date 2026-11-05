@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.playbooks.base import (
-    COMPANY_FIELDS, DOMAIN, SENIORITY, TITLE, PillDef, Rung, add_condition, cond, conditions_of, person_body,
+    COMPANY_FIELDS, DOMAIN, INDUSTRY, SENIORITY, TITLE, PillDef, Rung, add_condition, cond, conditions_of, person_body,
     replace_condition,
 )
 
@@ -21,7 +21,7 @@ def _company_body(conditions: list[dict[str, Any]], limit: int = 5) -> dict[str,
 def company_ladder(industry: str, country: str, exclude_domain: str) -> list[Rung]:
     """The last rung drops industry too. Our industry guess is the weakest input here: for many
     sellers it's their own industry, which can match nothing at all."""
-    market = [cond("basic_info.industries", "in", [industry])] if industry else []
+    market = [cond(INDUSTRY, "in", [industry])] if industry else []
     place = [cond("locations.country", "=", country)] if country else []
     if exclude_domain:
         place.append(cond("basic_info.primary_domain", "!=", exclude_domain))

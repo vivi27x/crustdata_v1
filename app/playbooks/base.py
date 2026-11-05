@@ -14,6 +14,8 @@ SENIORITY = "experience.employment_details.current.seniority_level"
 DOMAIN = "experience.employment_details.current.company_website_domain"
 COUNTRY = "basic_profile.location.country"
 LOCATION = "basic_profile.location.full_location"
+INDUSTRY = "taxonomy.professional_network_industry"
+UPDATED_AT = "metadata.updated_at"
 
 PERSON_FIELDS = [
     "crustdata_person_id",
@@ -22,22 +24,23 @@ PERSON_FIELDS = [
     "experience.employment_details.current.name",
     "experience.employment_details.current.start_date",
     "social_handles.professional_network_identifier.profile_url",
-    "updated_at",
+    UPDATED_AT,
 ]
+# Free fields only. Receiving headcount adds 0.2 credits per row, and taxonomy adds 0.1.
 COMPANY_FIELDS = [
     "crustdata_company_id",
     "basic_info.name",
     "basic_info.primary_domain",
-    "basic_info.industries",
-    "headcount.total",
-    "headcount.growth_percent",
+    "basic_info.employee_count_range",
     "locations.country",
 ]
 
 # Nice to have, used only for the sales freshness signal. If a key refuses them, search without them.
-OPTIONAL_FIELDS = {"updated_at", "experience.employment_details.current.start_date"}
+OPTIONAL_FIELDS = {UPDATED_AT, "experience.employment_details.current.start_date"}
 
 PREMIUM_GROUPS = ("experience", "education", "skills")
+# Credits per row, charged once to filter on a group and once to receive it. From /account/endpoints.
+COMPANY_PREMIUM = {"taxonomy": 0.1, "headcount": 0.2, "funding": 0.2, "hiring": 0.2, "followers": 0.2, "roles": 0.2}
 
 
 @dataclass
@@ -111,6 +114,14 @@ def person_cost_per_result(body: dict[str, Any]) -> float:
     return round(0.03 + 0.1 * _groups(filter_paths) + 0.1 * _groups(body.get("fields", [])), 4)
 
 
+def company_cost_per_result(body: dict[str, Any]) -> float:
+    """0.03 base, plus each premium group filtered on and each premium group received."""
+    filtered = {c["field"].split(".")[0] for c in conditions_of(body)}
+    received = {path.split(".")[0] for path in body.get("fields", [])}
+    premium = sum(COMPANY_PREMIUM.get(group, 0) for group in filtered) + sum(COMPANY_PREMIUM.get(group, 0) for group in received)
+    return round(0.03 + premium, 4)
+
+
 def person_rows(data: Any) -> list[dict[str, Any]]:
     rows = []
     for profile in dig(data, "profiles", default=[]) or []:
@@ -124,7 +135,7 @@ def person_rows(data: Any) -> list[dict[str, Any]]:
             "url": dig(profile, "social_handles", "professional_network_identifier", "profile_url", default=""),
             # Kept for the sales freshness signal. Never rendered in the signup's email.
             "start_date": str(dig(current, "start_date", default="")),
-            "updated_at": str(profile.get("updated_at") or ""),
+            "updated_at": str(dig(profile, "metadata", "updated_at", default="")),
         })
     return [r for r in rows if r["name"]]
 
@@ -137,8 +148,7 @@ def company_rows(data: Any) -> list[dict[str, Any]]:
         rows.append({
             "name": dig(company, "basic_info", "name", default=""),
             "domain": dig(company, "basic_info", "primary_domain", default=""),
-            "industry": ", ".join(dig(company, "basic_info", "industries", default=[]) or []),
-            "headcount": dig(company, "headcount", "total"),
-            "growth": dig(company, "headcount", "growth_percent", "6m"),
+            "size": dig(company, "basic_info", "employee_count_range", default=""),
+            "country": dig(company, "locations", "country", default=""),
         })
     return [r for r in rows if r["name"]]

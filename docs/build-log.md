@@ -112,10 +112,79 @@ Each entry: **Problem**, **Tried**, **Worked**, and **Better alternative** where
 - **Problem:** a throwaway script called `email.py` shadowed Python's standard `email` module and crashed `urllib` with a circular import.
 - **Worked:** renamed it.
 
-## What this build still hasn't proved
-Everything above ran against the simulator, the fake Anthropic server and mock delivery transports. Until these run for real, treat them as open:
+## First run against the real APIs
+Keys arrived on 5 Nov. We ran the probe, then real signups through a test server with sending turned off. About 27 credits in total, and it found more than the whole simulator had.
 
-- Every Crustdata request and response shape. `scripts/probe_api.py` checks them.
-- Real Claude output quality and latency. The classifier has only run on rules and on canned answers.
-- Real Resend and Slack delivery.
+| Path, real data | Credits | Time |
+|---|---|---|
+| Recruiting (identify disabled) | 4.45 | 3.2 s to research, 1.4 s to search |
+| GTM (identify disabled) | 6.1 | 3.5 s to research, 1.5 s to search |
+| Sandbox pill | 0.23 per row returned | 0.3-0.4 s |
+| Every gate | 0 | Instant |
+
+### `/person/identify` is disabled on our key
+- **Problem:** it returns 403. This was the top risk in the plan. Our fallback, a name and domain search, only works when the email contains a name.
+- **Tried:** `/person/enrich`, in case it took an email. The docs and `/account/endpoints` show it takes profile URLs only.
+- **Also tried:** the 15,000-credit hackathon key. Same 403, and enrich rejects `business_emails` with a 400.
+- **Worked:** nothing on our side can replace it, because it's "enabled per account on request". Until then the safe path holds: every unresolved signup gets the three buttons at 0 credits. Personal emails can't be identified at all, so the student split and repeat-identity catch wait on Crustdata.
+- **Better alternative:** read `/account/endpoints` first. It's free and answers most of what the probe tests by spending credits.
+
+### Docs-shaped field names were wrong
+- **Problem:** person search refused `updated_at`, and company search refused `basic_info.industries`. Neither failed in the simulator, because the simulator was built from the same misreading.
+- **Note:** the self-heal would have dropped `updated_at` and carried on, so that one would have quietly lost the freshness signal. Company search would have failed outright.
+- **Worked:** the error names the right field. We fixed both, then changed the simulator to refuse the wrong names, so the tests can't drift back.
+
+### Company search costs far more than we assumed
+- **Problem:** the plan used 0.03 per row. Real cost is up to 0.63 with `headcount` and `taxonomy` filtered and received, which pushed GTM past the 8-credit cap.
+- **Worked:** measured each case and stopped receiving premium fields we only displayed. `basic_info.employee_count_range` is free, so the email table now shows size and country. GTM came in at 6.1.
+
+### The supporting step starved the main one
+- **Problem:** at real prices, a Gmail signup spent 3.79 credits relaxing to get 5 companies when it already had 4. Nothing was left for the people search, so the signup paid and got no results.
+- **Worked:** relaxing stops at 3 companies, a rung that can't beat what we have is skipped, and credits are reserved for the people search.
+- **What didn't work:** a full reserve. It broke the wrong-guess flow, which arrives with little budget, and lost the signup their results. A test caught it. The reserve is now capped at half of what's left.
+
+### Snapping took the first suggestion
+- **Problem:** "Bangalore" would have become "Bangalore Rural". "Security Engineer, Privy" became "Security Engineer - Penetration Tester", which left a real sandbox pill with 0 rows.
+- **Worked:** an exact match wins, then suggestions with every word typed, then the most common. Job-post padding is stripped first.
+
+### A city was treated as a country
+- **Problem:** a real Greenhouse job had the location "Bengaluru", which we read as the country, so every rung filtered on a country that doesn't exist and the signup got nothing. Enrich's `IND` would have failed the same way.
+- **Worked:** a lone place is a city, ISO codes map to names, and a country that autocomplete doesn't recognise is dropped rather than sent. Other filters still keep the typed value, but countries are a closed list.
+
+### A citation named a call that had failed
+- **Problem:** people found by the fallback were cited to `person/identify`, which had returned 403. That's a false source on our most important rule.
+- **Worked:** the citation now uses the call that returned the fact, and a test covers it.
+
+### Simulated cache entries could reach a live run
+- **Problem:** cache keys were the endpoint and body only. Switching one database from sim to live could reuse a simulated company, and simulated data must never reach a real inbox.
+- **Worked:** the cache key now includes whether the answer came from the simulator.
+
+### Other setup problems
+- **Anthropic key:** rejected with 400, "not scoped to a workspace". The classifier fell back to rules and asked the signup, as designed. We added an optional `ANTHROPIC_WORKSPACE_ID`, which sends the header the error asks for, and that fixed it.
+- **Resend sender:** `Name address` without angle brackets gets a 422. `Name <address>` was accepted by Resend's test address.
+- **`scholar-articles`:** returned 503 on every try, while plain web search worked. The academic playbook depends on it.
+- **Our test scripts:** two false alarms came from reading the wrong keys, because result rows are stored as `a/b/c` and tokens aren't columns. Neither was an app bug.
+
+### First real inference: right answer, weak query
+With Claude connected, we ran two real signups on company evidence alone, because `/person/identify` is off.
+
+| Signup | Decision | Credits | Time |
+|---|---|---|---|
+| ATS vendor | gtm, confidence 0.6, correct and cited | 5.6 | 8.7 s |
+| Automation software | unknown, confidence 0.3, so it asked | 2.15 | 4.9 s |
+
+- **Worked:** the citations held up, and Claude declined to guess when the evidence was thin. Its calls took 3-4 s.
+- **Problem:** Claude's market, "Talent acquisition / HR", isn't a canonical industry, so the search relaxed to "any industry". The inference was right, but the 10 people were unrelated to it. The email only says the search was loosened, not that the industry was dropped.
+- **Also seen:** Claude copied "PA" from a job location as the country. Snapping dropped it, as designed.
+- **Not fixed yet:** a likely fix is giving the model a fixed list of industries, so it can't propose a value that won't snap.
+
+## What this build still hasn't proved
+Proved on real data: the request and response shapes for company identify, enrich, job search, person search, company search and autocomplete; both query playbooks; a sandbox pill flipping a signup to Activated; and a send accepted by Resend.
+
+Still open:
+
+- `/person/identify`, including its real response, the student split, the repeat-identity catch and the Gmail employer step. They've only run on the simulator.
+- Claude on person-level evidence. It has only seen company data, on two real signups.
+- The academic playbook on real data, because `scholar-articles` is returning 503.
+- Delivery to a real inbox, and real Slack posts.
 - The Docker image. Docker isn't installed on the build machine, so it has never been built.

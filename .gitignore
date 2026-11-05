@@ -29,3 +29,6 @@ scripts/*.local.json
 
 # Editors
 .vscode/
+
+# Organiser handouts (contain contact details and promo codes)
+*.pdf

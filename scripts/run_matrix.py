@@ -5,7 +5,7 @@
     uv run python scripts/run_matrix.py --base https://your-host --matrix scripts/matrix.local.json
 
 With no --matrix it uses the simulator's cast. A real matrix is a JSON list of
-{"email": ..., "expect": [...], "playbook": ...}. Keep real addresses in a .local.json file.
+{"email": ..., "name": ..., "expect": [...], "playbook": ...}. Keep real addresses in a .local.json file.
 """
 
 from __future__ import annotations
@@ -21,21 +21,24 @@ import httpx
 
 BUSY = {"received", "gating", "identifying", "researching", "classifying", "querying", "delivering"}
 SIM_MATRIX = [
-    {"label": "Work email, high fit", "email": "priya@hirefast.in", "expect": ["delivered"], "playbook": "recruiting", "brief": True, "pill": True},
-    {"label": "Same person, second email", "email": "priya.sharma.dev@gmail.com", "expect": ["human_queue"]},
-    {"label": "Student Gmail", "email": "rohan.codes@gmail.com", "expect": ["nurture"], "playbook": "student", "max_credits": 1},
+    {"label": "Work email, high fit", "email": "priya@hirefast.in", "name": "Priya Sharma", "expect": ["delivered"], "playbook": "recruiting", "brief": True, "pill": True},
+    {"label": "Same person, second email", "email": "priya.sharma.dev@gmail.com", "name": "Priya Sharma", "expect": ["human_queue"]},
+    {"label": "Student Gmail with a name", "email": "rohan.codes@gmail.com", "name": "Rohan Kulkarni", "expect": ["nurture"], "playbook": "student", "max_credits": 1},
     {"label": "Faculty at iitk.ac.in", "email": "prof.rao@iitk.ac.in", "expect": ["delivered"], "playbook": "academic"},
     {"label": "crustdata.com", "email": "jane@crustdata.com", "expect": ["internal"], "max_credits": 0},
     {"label": "Disposable domain", "email": "throwaway@mailinator.com", "expect": ["human_queue"], "max_credits": 0},
     {"label": "Malformed email", "email": "not-an-email", "expect": ["rejected"], "max_credits": 0},
     {"label": "Brand-new domain", "email": "founder@brand-new-startup.xyz", "expect": ["awaiting_intent"], "max_credits": 1},
     # Beyond the spec's eight.
-    {"label": "Founder, gtm", "email": "alex@northwindai.io", "expect": ["delivered"], "playbook": "gtm", "brief": True},
-    {"label": "Matched Gmail, finds employer", "email": "meera.ops@gmail.com", "expect": ["delivered"], "playbook": "gtm"},
+    {"label": "Founder, gtm", "email": "alex@northwindai.io", "name": "Alex Mercer", "expect": ["delivered"], "playbook": "gtm", "brief": True},
+    {"label": "Gmail with a name, finds employer", "email": "meera.ops@gmail.com", "name": "Meera Joshi", "expect": ["delivered"], "playbook": "gtm"},
+    {"label": "Address differs from profile name", "email": "noor_khan@hirefast.in", "name": "Noor Khan", "expect": ["delivered", "awaiting_intent"]},
+    {"label": "Two people fit, so no guess", "email": "someone@gmail.com", "name": "Asha Menon", "expect": ["awaiting_intent"], "max_credits": 1},
+    {"label": "Gmail with no name", "email": "nameless.signup@gmail.com", "expect": ["awaiting_intent"], "max_credits": 0},
     {"label": "Student on .ac.in", "email": "rohan.verma@iitk.ac.in", "expect": ["nurture"], "max_credits": 1},
     {"label": "Unmatched .ac.in", "email": "nobody.here@iitk.ac.in", "expect": ["awaiting_intent"]},
-    {"label": "Weak identity match", "email": "dana@quietledger.io", "expect": ["awaiting_intent"]},
-    {"label": "Data removal on file", "email": "private.person@gmail.com", "expect": ["withdrawn"]},
+    {"label": "Thin evidence", "email": "dana@quietledger.io", "expect": ["awaiting_intent"]},
+    {"label": "Data removal on file", "email": "private.person@gmail.com", "name": "Private Person", "expect": ["withdrawn"]},
     {"label": "Competitor", "email": "sam@zoominfo.com", "expect": ["human_queue"], "max_credits": 0},
     {"label": "Messy: alias of a known signup", "email": "  Priya+promo@HireFast.IN ", "expect": ["human_queue"], "max_credits": 0},
     {"label": "Messy: name and brackets", "email": "A Person <a.person@brand-new-startup.xyz>", "expect": ["awaiting_intent"]},
@@ -44,7 +47,7 @@ SIM_MATRIX = [
 
 
 def run_case(http: httpx.Client, case: dict) -> list:
-    response = http.post("/api/signups", json={"email": case["email"]})
+    response = http.post("/api/signups", json={"email": case["email"], "name": case.get("name", "")})
     response.raise_for_status()
     signup_id = response.json()["ids"][0]
     started = time.monotonic()

@@ -178,13 +178,39 @@ With Claude connected, we ran two real signups on company evidence alone, becaus
 - **Also seen:** Claude copied "PA" from a job location as the country. Snapping dropped it, as designed.
 - **Not fixed yet:** a likely fix is giving the model a fixed list of industries, so it can't propose a value that won't snap.
 
+## Working without an email lookup
+Crustdata declined to enable `/person/identify`, so an email can no longer tell us who someone is. The team changed the product: ask for a name, build the profile from the endpoints we have, and give Claude a description of the vendor.
+
+### A name search missed a real person
+- **Problem:** `shivam_kumar@` at a small company got no match, though a web search found them at once. We searched the phrase "shivam kumar", and the profile has a different surname.
+- **Worked:** search every part of the name, then any part, and accept a partial match only if one person at the company fits. That case costs 0.13 credits, and a tie asks.
+- **Better alternative to a profile-link field:** we nearly added one. For work emails the name and company are enough, and the field only helped personal emails.
+
+### The first persona run read well but wasn't true
+We ran real signups through Claude and read the emails. Every test passed, and four things were still wrong.
+- **An opening claimed work that never happened:** "We've set WisprFlow up for you." The prompt said to say what we'd done, and for that vendor we'd done nothing. It now has separate wording for vendors with no search, and openings can't promise results, because they're written before the search runs.
+- **An ATS vendor got "10 matches: Student Support Associate":** jobs under its domain include its customers' postings. Our persona wording also said "a recruiting product", which pulled it into the wrong segment. Claude noticed the jobs looked external on another run, so the prompt now tells it to skip such rows.
+- **A student guess skipped the confidence bar:** the student branch ran before the check. An intern was marked a student at 55%, and 3 credits were spent. The bar now applies to every segment.
+- **Note:** none of these showed in tests, because the simulator can't write misleading prose. Reading real output is part of testing here.
+
+### GTM results didn't match the inference
+- **Tried:** a fixed industry list, so Claude can't propose a market that won't match. All 39 values were checked against autocomplete. Results improved, but were still mostly CEOs.
+- **Why:** we looked for "Head of Talent Acquisition" inside five companies, which found 0 or 1 people, then fell back to whoever was senior there.
+- **Worked:** search the buyer's title across the market, filtered by the employer's industry and size. It's one search instead of two, and it cost 4.45 credits rather than 6.1.
+- **What didn't work:** falling back from a rare title to the company route. "Studio Owner" found 2 people, and the fallback sent a shipping specialist labelled as a buyer. Senior decision-makers in the same market is the honest next step.
+
+### What we kept from the old design
+- **Identify is gone, not hidden behind a flag.** The simulator returns 403 for it, as the real key does, so tests can't pass on a path that can't run.
+- **The ReAct loop has a clean join point.** `find` and `deepen` have fixed signatures, and a crash, hang or missing loop falls back to the basic builder. That let two people work without waiting on each other.
+
 ## What this build still hasn't proved
 Proved on real data: the request and response shapes for company identify, enrich, job search, person search, company search and autocomplete; both query playbooks; a sandbox pill flipping a signup to Activated; and a send accepted by Resend.
 
 Still open:
 
-- `/person/identify`, including its real response, the student split, the repeat-identity catch and the Gmail employer step. They've only run on the simulator.
-- Claude on person-level evidence. It has only seen company data, on two real signups.
+- The repeat-identity catch on real data, across two addresses for one real person.
+- The ReAct loop, which isn't merged yet.
+- How consistent Claude is. It changed its mind on one company before the persona wording was fixed, and we've only rerun that case twice since.
 - The academic playbook on real data, because `scholar-articles` is returning 503.
 - Delivery to a real inbox, and real Slack posts.
 - The Docker image. Docker isn't installed on the build machine, so it has never been built.

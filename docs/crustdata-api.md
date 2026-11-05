@@ -106,3 +106,7 @@ Measured on 5 Nov 2026 with `scripts/probe_api.py` and `/account/endpoints`, whi
 | `headcount.largest_headcount_country` | An ISO code such as `IND`, not a name. Person search filters on names |
 | Job `location.raw` | Can be a bare city, such as `Bengaluru`, with no country |
 | `recently_changed_jobs` | Filter on that bare name. `experience.recently_changed_jobs` is refused as a filter |
+| `/person/enrich` | Takes profile URLs only; `business_emails` gets a 400. Returns the same `crustdata_person_id` as search, `current` and `past` roles, `education.schools`, `skills.professional_network_skills` and `company_website_domain`. 1 credit a match; an unknown URL is `not_found` at 0 credits. A messy URL form still matches |
+| `basic_profile.name` filters | `(.)` treats the value as a phrase, so "shivam kumar" misses "Shivam Shaw". Search each part. `total_count` tells you whether a match is unique |
+| Buyers by market | `experience.employment_details.current.company_industries` and `.company_headcount_latest` filter people directly at 0.23 credits per row, so no company search is needed first |
+| `/web/search/live` latency | Normally under 2 s, but one call took over 25 s, so don't put it on the main path |

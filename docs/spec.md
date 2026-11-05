@@ -6,15 +6,18 @@ Corrected from the original PRD draft after a fact check against Crustdata's doc
 Self-serve signups to an API product get a key and the docs, don't know what to try first, and leave. At Crustdata, activation was about 25% before onboarding started asking signups their goal (it then rose to over 50%). Companies pay solutions engineers to build custom proofs of concept, but only for big deals; the long tail of signups gets nothing.
 
 ## What CrustFlow does
-For every signup, from the email alone: identify the person and company, infer the use case with cited evidence, run the first Crustdata query, deliver results plus runnable code plus a one-click second call, route to sales or self-serve, and catch abuse.
+For every signup, from their name and email: identify the person and company, infer the use case with cited evidence, run the first Crustdata query, deliver results plus runnable code plus a one-click second call, route to sales or self-serve, and catch abuse.
+
+## Vendor personas
+CrustFlow works for a vendor, described in `app/personas/`: what it sells, who it's for, and what to look for in a signup's profile. Claude reads this to pick a segment. A segment with a playbook below runs a search. Any other segment gets a tailored message with a call to action, because a search only makes sense when the vendor sells data.
 
 ## Playbooks
 | Playbook | Who | Signal | First query | Delivered |
 |---|---|---|---|---|
 | recruiting | Head of Talent at a startup (e.g. priya@hirefast.in) | open roles in job search; recruiting titles | person search for an open role: title + location, limit 10 | 10 matching profiles + code |
 | gtm | Founder, RevOps, growth, AI-SDR builder | title; B2B SaaS taxonomy | company search for their ICP (growth, size, industry), then person search for buyers there | 5 companies + 10 buyer profiles + code |
-| academic | Faculty or researcher (`.ac.in` / `.edu`, title Professor / Researcher) | identify title, department | web search (scholar-author / scholar-articles) in their field, or person search for researchers | relevant researchers or papers + code |
-| student | Student (`.ac.in` / `.edu` or headline "Student") | identify headline | none (zero credit) | quickstart for free endpoints; no sales alert |
+| academic | Faculty or researcher (`.ac.in` / `.edu`, title Professor / Researcher) | profile title, department | web search (scholar-author / scholar-articles) in their field, or person search for researchers | relevant researchers or papers + code |
+| student | Student (`.ac.in` / `.edu` or headline "Student") | profile headline | none (zero credit) | quickstart for free endpoints; no sales alert |
 | unknown | Gmail or unresolved, low confidence | nothing reliable | none | "What are you building?" email with 3 buttons: Recruiting / Sales & GTM / Investing |
 | investor (stretch) | VC / PE | company taxonomy | person search: founders at fast-growing startups | 10 founders + watcher config |
 
@@ -27,14 +30,14 @@ For every signup, from the email alone: identify the person and company, infer t
 - Competitor data vendors (configurable domain list): human queue, no free proof of concept.
 
 ## Gate ordering
-Repeat identity needs `crustdata_person_id`, which comes from the 1-credit identify, so it cannot run before every paid call. Repeats of the same normalised email are caught for free before identify. The person-ID check runs straight after identify, before anything else paid.
+Crustdata declined to enable `/person/identify`, so a signup gives a name and we match it. Repeat identity needs `crustdata_person_id`, which comes from that search, so it runs straight after it. Repeats of the same normalised email are caught for free before any call.
 
-A matched Gmail signup has no employer in the identify response. One extra step finds it: `POST /person/enrich` (1 credit), then `/company/identify` by name (free).
+A personal email gives no company. A typed full name that exactly one person has is accepted and marked `name_only`, and `/person/enrich` (1 credit) then gives the employer's domain. Anything else gets the buttons.
 
 Each signup's budget starts at 1 credit and rises to 8 only when a company or a non-student person resolves. The 8-credit cap covers the agent's own work; sandbox pills count separately, at most 3 per sandbox, and each is cached so a re-click costs nothing.
 
 ## Acceptance criteria
-1. **Work-email signup**: company identify (free) and person identify run in parallel; company enrich (cached) and job search (limit 5) follow; the email lands with cited reasons, 10 results and curl + Python within 60 s (target 15-30 s). Total credits at most 8, summed from `X-Credits-Used`.
+1. **Work-email signup**: company identify (free), then a name search at that company; company enrich (cached) and job search (limit 5) follow; the email lands with cited reasons, 10 results and curl + Python within 60 s (target 15-30 s). Total credits at most 8, summed from `X-Credits-Used`.
 2. **No empty demo**: every LLM-proposed filter value is snapped with autocomplete (free) before search. If fewer than 10 results, relax the strictest filter and retry (at most 2 retries). The dashboard log shows the snap and the retry.
 3. **Sandbox**: the email link opens `/sandbox/{id}` with the 10 results and the exact request body. 2-3 pills each change one filter and fire a live second call in under 3 s; status becomes "Activated".
 4. **Sales routing**: high fit gets a Slack card with who, cited reasons, estimated credits per month (formula below) and the freshest signal in the results (most recent job start or `updated_at`). Student: no paid credits beyond identify, no Slack alert, dashboard shows "self-serve nurture, 0 rep hours".

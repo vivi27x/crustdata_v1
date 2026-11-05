@@ -58,10 +58,14 @@ def direct_ladder(buyer_title: str, industry: str, country: str) -> list[Rung]:
     place = [cond(COUNTRY, "=", country)] if country else []
     size = [cond(EMPLOYER_SIZE, "=>", 50), cond(EMPLOYER_SIZE, "=<", 1000)]
     where = f"{buyer_title} in {industry}" if industry else buyer_title
-    return [
+    rungs = [
         Rung(f"{where}, 50-1000 people", person_body([title, *market, *place, *size])),
         Rung(where, person_body([title, *market, *place])),
     ]
+    if industry:  # A rare title still leaves the right market, which beats the right title anywhere.
+        seniors = cond(SENIORITY, "in", BUYERS_WIDE)
+        rungs.append(Rung(f"Senior decision-makers in {industry}", person_body([seniors, *market, *place, *size])))
+    return rungs
 
 
 def buyer_ladder(domains: list[str], buyer_title: str = "") -> list[Rung]:
@@ -83,7 +87,8 @@ def pills(body: dict[str, Any]) -> list[PillDef]:
         "recent", "Recently changed jobs", "New leaders often buy new tools in their first 90 days.",
         "/person/search", add_condition(body, cond("recently_changed_jobs", "=", True)),
     )]
-    if has_title:  # Their buyer's title is already set, so widen the search instead of narrowing it.
+    if has_title or any(c["field"] == EMPLOYER_INDUSTRY for c in conditions_of(body)):
+        # The buyer is already set, so widen the search instead of narrowing it.
         if any(c["field"] == EMPLOYER_SIZE for c in conditions_of(body)):
             result.append(PillDef(
                 "any_size", "Any company size", "Removes the 50-1000 people filter.",

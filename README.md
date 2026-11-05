@@ -1,92 +1,163 @@
 # CrustFlow
 
-An agent that does a solutions engineer's job for every self-serve signup to Crustdata.
+An agent that does a solutions engineer's first job for every self-serve signup.
 
-From nothing but a signup email, it works out who the person is, infers what they need and cites its evidence, runs their first Crustdata query, and sends real results with the exact code that produced them and a one-click sandbox for their second call. High-fit accounts go to sales with a credit estimate. Students, competitors and abusive signups never reach a salesperson.
+A signup gives their name and email. CrustFlow works out who they are, reads a description of the vendor to decide what would help them, and sends finished work: for Crustdata, a real first search with the exact code behind it, plus a one-click second call. High-fit accounts go to sales with their reasons cited. Students, competitors and repeat signups never reach a salesperson.
 
-Built at ContextCon 04 (Crustdata x Y Combinator), theme "Services, Replaced". The service replaced is the solutions engineer who builds a custom proof of concept for each promising account.
+Built at ContextCon 04 (Crustdata x Y Combinator), theme "Services, Replaced", closest to Revenue: "Answer and route every inbound lead within a minute, without inventing a claim."
 
-**Demo video:** to be added.
+**Demo video:** to be added. **Diagram:** below.
+
+## The service
+
+Solutions engineers build a custom proof of concept for each promising account. Vendors pay for that: about $123k-$138k base in the US, with one engineer covering about four account executives (sources in [docs/research.md](docs/research.md)). So it only happens for the biggest deals.
+
+Everyone else signs up, gets a key and the docs, doesn't know what to try first, and leaves. CrustFlow does that first job for every signup, for a few credits each.
+
+## What it does today
+
+No one steps in between the signup and the finished work:
+
+1. **Screens the signup** for free: malformed, disposable, repeat inbox, internal and competitor addresses.
+2. **Finds the person** by matching their name against the people at their email's company.
+3. **Researches them:** full profile, company, funding, headcount and open roles.
+4. **Decides** with Claude, using the vendor's persona and that evidence. Claude picks a segment from the vendor's fixed list and writes a short opening. Each claim must cite evidence from a real response, or it's dropped.
+5. **Does the work:** for Crustdata, a search built from fixed templates, with every value checked against autocomplete. It widens the search if results are thin, and says so in the email.
+6. **Delivers** the results, the curl and Python that produced them, and a sandbox where one click makes their second call.
+7. **Routes** high-fit accounts to sales with a credit estimate whose assumptions are printed.
+
+It asks the signup only when the answer would change the result, and it goes to a person only for exceptions: repeats, disposable domains and competitors.
+
+### On real data
+Measured on 6 Nov 2026 against the live Crustdata API and Claude, with sending turned off.
+
+| Signup | Claude decided | First result | Credits | Time |
+|---|---|---|---|---|
+| Head of Talent at an AI infrastructure startup | Recruiting, 0.90 | 10 engineers for a role they have open | 5.58 | 9.6 s |
+| An ATS vendor, role address only | GTM, 0.85 | 10 Heads of Talent Acquisition | 4.45 | 8.1 s |
+| Founder of a supply-chain finance company | GTM, 0.60 | 10 CFOs at manufacturers | 5.46 | 7.6 s |
+| Automation software company, role address only | Unknown, 0.30 | Asked with buttons | 2.15 | 6.3 s |
+
+The same signup gets a different result per vendor. Run as WisprFlow, an engineer gets a suggestion to dictate prompts to their coding tools, and no search runs.
 
 ## Run it in one minute
 
-No keys needed. Simulator mode runs the whole product against an invented population of 1,400 people.
+No keys needed. Simulator mode runs the whole product against an invented population.
 
 ```bash
 uv sync
 uv run uvicorn app.main:app --port 8000
 ```
 
-Open http://localhost:8000 and press **Run 3 signups**, or type an address from the table below.
+Open http://localhost:8000 and press **Run 3 signups**, or use the form:
 
-| Try this | What happens |
-|---|---|
-| `priya@hirefast.in` | High fit: 10 people, code, sandbox and a sales brief |
-| `priya.sharma.dev@gmail.com` (after the one above) | Same person, second email: held for a human |
-| `alex@northwindai.io` | Founder: companies that fit, then buyers there |
-| `meera.ops@gmail.com` | Gmail: finds the employer, then serves them |
-| `rohan.codes@gmail.com` | Student: free-endpoint guide, no sales alert |
-| `prof.rao@iitk.ac.in` | Faculty: papers in their field, never treated as a student |
-| `founder@brand-new-startup.xyz` | Unknown: asks "What are you building?" with three buttons |
-| `jane@crustdata.com`, `sam@zoominfo.com`, `x@mailinator.com`, `not-an-email` | Internal, competitor, disposable and malformed gates |
+| Name | Email | What happens |
+|---|---|---|
+| Priya Sharma | `priya@hirefast.in` | High fit: 10 people, code, sandbox and a sales brief |
+| Priya Sharma | `priya.sharma.dev@gmail.com` (after the one above) | Same person, second email: held for a human |
+| Alex Mercer | `alex@northwindai.io` | Founder: buyers in their market |
+| Meera Joshi | `meera.ops@gmail.com` | Personal email: finds their employer from a unique name |
+| Rohan Kulkarni | `rohan.codes@gmail.com` | Student: free-endpoint guide, no sales alert |
+| | `prof.rao@iitk.ac.in` | Faculty: papers in their field, never treated as a student |
+| Asha Menon | `someone@gmail.com` | Two people share the name, so it asks |
+| | `jane@crustdata.com`, `sam@zoominfo.com`, `x@mailinator.com`, `not-an-email` | Internal, competitor, disposable and malformed gates |
 
-**Failure drills** in the top right force a 429, a 500, a disabled endpoint, a Claude outage or a failed send, so you can watch each one recover in the call log.
+Pick **WisprFlow** in the dropdown to see the same flow for a vendor with no data to search. **Failure drills** in the top right force a 429, a 500, a Claude outage or a failed send, so you can watch each one recover in the call log.
 
-## How it works
+## How it's built
 
+```mermaid
+flowchart TD
+    A[Name and email] --> B[Free gates]
+    B -->|stop| H[Human queue or rejected]
+    B --> C["find: who is this? (1 credit at most)"]
+    C --> D[Repeat, student and unresolved checks]
+    D -->|repeat| H
+    D -->|student| S[Free guide, no sales alert]
+    D -->|unresolved| Q[Ask with the vendor's buttons]
+    D --> E["deepen: person and company profiles"]
+    P[Vendor persona] --> F
+    E --> F[Claude picks a segment, with cited reasons]
+    F -->|not confident| Q
+    F -->|data vendor| G[Search, relax, snap]
+    F -->|other vendor| M[Tailored message]
+    G --> I[Email, code and sandbox]
+    M --> I
+    I --> R{High fit?}
+    R -->|yes| J[Slack brief]
+    R -->|no| K[Self-serve, 0 rep hours]
 ```
-Signup email
-  │
-  ├─ Free gates        malformed, alias, repeat inbox, disposable, internal, competitor
-  ├─ Identify          person (1 credit) and company (free), in parallel
-  ├─ Paid gates        data-removal request, repeat identity, student split
-  ├─ Context           company enrich (cached), newest 5 job posts
-  ├─ Decide            Claude picks from a fixed list and cites evidence IDs; rules are the fallback
-  ├─ Query             snap values with autocomplete, search, relax if under 10
-  ├─ Deliver           email, curl and Python, sandbox link
-  └─ Route             high fit gets a Slack card; everyone else costs 0 rep hours
-```
 
-### Four tests we designed against
-
-| Question | How |
+| Part | What it uses |
 |---|---|
-| Does it finish the job, with a person only for exceptions? | Every signup ends in a terminal state with no human step. People see only the human queue: repeats, disposable domains and competitors |
-| Does every claim cite its source? | The model can only cite IDs from an evidence table built from real responses. Citations are rendered from that table, so the model can't write one. Reasons citing an unknown ID are dropped |
-| Does it hold up against messy inputs and unexpected responses? | One client handles retries, backoff and budgets. Every failure ends in a safe path and shows in the log. 18 signups and the failure drills are checked by `scripts/run_matrix.py` and the test suite |
-| Does the demo show the result clearly? | Live call log with latency and credits, email preview, sandbox, sales card and KPIs, all on one page |
+| Model | Claude (`claude-opus-5-5`) for one structured decision, with a rules fallback if it fails |
+| Data | Crustdata: `/company/identify`, `/company/enrich`, `/person/search`, `/person/enrich`, `/job/search`, autocomplete, `/web/search/live` |
+| State | SQLite: signups, every call with its credits, identity claims and a response cache |
+| Runs on | FastAPI, one long-running process with one worker, because the rate limiter and live event stream live in memory |
+| Delivery | Resend and a Slack webhook, always mirrored in the dashboard, with a recipient allowlist |
 
-### Design choices
+**Design choices:**
 
-- **The model never writes a query.** It returns an enum, a confidence and short strings. Playbooks are fixed templates, and every value is snapped to a canonical one, which also means an injected instruction in someone's headline can't change a query.
-- **Spend is capped before each call.** Budgets start at 1 credit and rise to 8 only once someone is worth serving. If a retry would pass the cap, the limit shrinks to fit. There's also a global kill switch.
+- **Claude can't invent a source.** It can only cite IDs from an evidence table built from real responses, and citations are rendered from that table. A reason or opening with an unknown ID is dropped.
+- **Claude never writes a query.** It returns a segment from a fixed list and short values that are snapped to canonical ones, so an instruction hidden in someone's headline can't change a search.
+- **Spend is capped before each call.** Budgets start at 1 credit and rise to 8 only once someone is worth serving. If a retry would pass the cap, the limit shrinks to fit.
 - **The emailed code reproduces the emailed rows.** Results are never merged across retries.
-- **One long-running process, one worker.** The rate limiter and live event stream live in memory.
+- **A vendor is a file.** Copy `app/personas/whisprflow.json` to add one: what it sells, who it's for and what to look for. Segments with a Crustdata playbook run a search, and the rest get a tailored message.
+- **The profile step is swappable.** `app/pipeline/profiles.py` defines `find` and `deepen`. A ReAct loop can replace either with `PROFILE_BUILDER=react`, and any failure falls back to the basic builder.
 
-The simulator (`app/crustdata/simulator.py`) evaluates real filters, charges documented credits and rejects what the docs say the API rejects. It plugs in below the HTTP client, so sim, live and replay all run the same code.
+## Approaches we tried
 
-See [docs/spec.md](docs/spec.md) for the spec, [docs/crustdata-api.md](docs/crustdata-api.md) for API notes, and [docs/build-log.md](docs/build-log.md) for what went wrong and what we learned.
+| Approach | Result |
+|---|---|
+| Look the email up with `/person/identify` | Designed around this, but Crustdata declined to enable it on our key, and no other endpoint accepts an email |
+| Web-search the email address | Rejected: it reads as invasive, and web search timed out at 25 s when we tried a name |
+| Ask for a profile link | Dropped: an extra step at signup, and it only helps personal emails |
+| Ask for a name, then search for the full phrase | Failed on real data: `shivam_kumar@` belonged to a profile with a different surname |
+| **Search each part of the name, accept only one unique match** | **Chosen.** It cost 0.13 credits on the case that failed, and a tie asks rather than guesses |
+| Find 5 companies, then buyers there | Failed on real data: five companies rarely have the exact title, so results fell back to unrelated executives |
+| **Search the buyer's title across the market** | **Chosen.** Cheaper, and the people match what the opening says |
+| One vendor, hard-coded | Replaced with personas, so Claude decides what to look for from a description of the vendor |
+
+The full record is in [docs/build-log.md](docs/build-log.md).
+
+**The hardest case** is telling who someone is without an email lookup. A wrong match would send confident claims about a stranger. So a partial match needs to be the only person at the company who fits, every citation says how the person was matched, and Claude is told not to mention job details on a weak match.
+
+**How we tested it:**
+- Unit and end-to-end tests run against a simulator that evaluates real filters, charges measured credits and rejects what the real API rejected.
+- The test matrix runs 21 signups, including messy input.
+- Real signups ran through the live API and Claude, and we read every email. That caught what tests couldn't: an opening claiming setup that never happened, and an ATS vendor's customer jobs read as its own.
+
+**What we left out:** resuming after a crash, a person's approve button on the human queue, watchers for follow-up, and multi-tenant accounts.
+
+**What comes next:**
+1. Resume a run after a crash, and guarantee an email is never sent twice.
+2. Measure which first results lead to a second call, and feed that back into each vendor's persona.
+3. Follow up with watchers when a signup's company starts hiring or raises money.
+
+**Where this is heading:** today's agent does the first proof of concept. Once it can see what each customer does next, it can keep doing that job through the whole account, and a person steps in only for the deals that need one.
 
 ## Going live
 
 ```bash
 cp .env.example .env    # Then fill it in
-uv run python scripts/probe_api.py --yes --email you@yourcompany.com
+uv run python scripts/probe_api.py --yes
 ```
 
-The probe checks our assumptions against the real API and prints the table for `docs/crustdata-api.md`. It spends about 5 credits. `/person/identify` is enabled per account, so ask Crustdata to turn it on: without it, personal emails can't be identified and those signups get the three buttons.
+The probe checks our assumptions against the real API and prints the table for `docs/crustdata-api.md`. It spends about 4 credits. `GET /account/endpoints` is free and lists what your key can call.
 
 | Setting | Purpose |
 |---|---|
 | `CRUSTDATA_MODE` | `sim`, `live`, `record` or `replay` |
 | `CRUSTDATA_API_KEY` | Your Crustdata key |
+| `VENDOR_PERSONA` | The vendor to run as: a file in `app/personas/` |
+| `PROFILE_BUILDER` | `basic`, or `react` for a ReAct loop in `app/pipeline/react_profiles.py` |
 | `ANTHROPIC_API_KEY`, `LLM_MODEL` | Claude. Without a key, the rules classifier runs |
 | `ANTHROPIC_WORKSPACE_ID` | Only for a key that isn't scoped to a workspace |
 | `EMAIL_LIVE`, `EMAIL_API_KEY`, `EMAIL_FROM`, `EMAIL_ALLOWLIST` | Resend. Real sends go only to allowlisted addresses |
 | `SLACK_LIVE`, `SLACK_WEBHOOK_URL` | Sales cards |
 | `APP_BASE_URL` | The public URL used in sandbox links |
 | `DEMO_PASSWORD` | Basic auth for the dashboard (user `demo`). Set this on any public host, because signups spend credits |
-| `DEMO_SIGNUPS`, `MATRIX_SIGNUPS` | Comma-separated emails for the dashboard's demo buttons |
+| `DEMO_SIGNUPS`, `MATRIX_SIGNUPS` | Comma-separated `email\|Full Name` entries for the dashboard's demo buttons |
 
 Nothing leaves the app until `EMAIL_LIVE` or `SLACK_LIVE` is on, and simulated data never does.
 

@@ -232,8 +232,18 @@ async def test_gtm_searches_the_buyers_title_directly(services):
         assert pill["id"] != "sales_titles", "a sales filter would fight the buyer title"
 
 
-async def test_gtm_falls_back_to_companies_when_the_title_is_too_rare(services):
+async def test_a_rare_buyer_title_stays_in_the_right_market(services):
+    """A real run sent a shipping specialist as a "buyer". Seniors in the market is the honest fallback."""
     services.llm = StubLLM(output("gtm", icp_industry="Software Development", buyer_title="Chief Unicorn Officer"))
+    signup = await run(services, "alex@northwindai.io", "Alex Mercer")
+    assert signup["attempts"][-1]["label"].startswith("Senior decision-makers in Software Development")
+    assert "/company/search" not in endpoints(signup)
+    assert signup["result_rows"]
+    assert "widened" in signup["email_html"] or "wider one" in signup["email_html"]
+
+
+async def test_gtm_with_no_buyer_title_still_finds_companies_first(services):
+    services.llm = StubLLM(output("gtm", icp_industry="Software Development"))
     signup = await run(services, "alex@northwindai.io", "Alex Mercer")
     assert "/company/search" in endpoints(signup)
     assert signup["result_rows"]

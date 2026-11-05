@@ -1,13 +1,13 @@
 # CrustFlow
 
-An agent that does a solutions engineer's job for every self-serve signup to Crustdata. From nothing but a signup email it works out who the person is, infers what they need (citing its evidence), runs their first Crustdata API query for them, and emails real results plus the exact code that produced them and a one-click sandbox for their second call. High-fit accounts go to sales with a credit-based estimate; students, competitors and abusive signups never reach a salesperson.
+An agent that does a solutions engineer's job for every self-serve signup. From a signup's name and email it works out who the person is, reads the vendor's persona to decide what would help them (citing its evidence), and sends finished work. For Crustdata that's a real first API query, the exact code that produced it and a one-click sandbox for their second call. High-fit accounts go to sales with a credit-based estimate; students, competitors and abusive signups never reach a salesperson.
 
 Built at ContextCon 04 (IIT Kanpur; Crustdata x Y Combinator), theme "Services, Replaced". The service replaced: the solutions engineer who builds a custom proof of concept for each promising account.
 
 ## Where we left off
 - Building v1. `docs/spec.md` is the source of truth for the MVP; `docs/build-log.md` records problems, what worked and what didn't, as they happen. Add to it whenever something fails, surprises us or changes the design.
 - Decided: team of up to 4; FastAPI with Jinja, vanilla JS, SSE and SQLite; Anthropic Python SDK with `claude-opus-5-5` (env `LLM_MODEL`); real Resend email and Slack webhook, always mirrored in the dashboard, with a recipient allowlist; sandbox runs on our key.
-- First real run done on 5 Nov: both query playbooks, every gate and a sandbox pill work on real Crustdata data. Blocked on Crustdata enabling `/person/identify` on our key. Our Anthropic key needs `ANTHROPIC_WORKSPACE_ID`. Next: the gtm search loses its industry filter when Claude proposes a non-canonical market. Also needed: a Slack webhook, a host for one always-on container, and test identities. `CRUSTDATA_MODE=sim` still runs everything without keys.
+- Crustdata refused `/person/identify`, so signups give a name and we match it (see the pipeline). Vendor personas, Claude's cited opening and direct GTM search work on real data. Also needed: a Slack webhook, a host for one always-on container, and test identities. `CRUSTDATA_MODE=sim` still runs everything without keys.
 
 ## Running it
 - App: `uv run uvicorn app.main:app --port 8000`. With no `.env` it runs on the simulator, so no keys are needed.
@@ -29,17 +29,19 @@ Built at ContextCon 04 (IIT Kanpur; Crustdata x Y Combinator), theme "Services, 
   4. **Customer value and idea (20):** a job businesses pay for today, with an approach that isn't obvious.
   5. **Demo and understanding (15):** the approaches weighed, why this one, what worked and didn't, the hardest case, and what comes next.
 
-## The pipeline (MVP)
-1. **Intake**: signup event `{email}` (from a signup form or a "simulate signup" button).
-2. **Gates, before spending credits**: malformed email; disposable domain; `+alias` normalisation; repeat identity (same `crustdata_person_id` as an earlier signup); `crustdata.com` goes to an internal branch; competitor data vendors go to the human queue.
-3. **Identify**: `POST /company/identify` on the domain (free) and `POST /person/identify` (1 credit per match; accepts personal emails). Unresolved: send a "What are you building?" email with three one-click buttons.
-4. **Academic split**: `.ac.in` / `.edu` faculty and researchers get the academic playbook. Only students get the zero-credit guide and no sales alert. Never treat every `.ac.in` address as a student (some judges are IIT Kanpur professors).
-5. **Context**: `POST /company/enrich` (`basic_info`, `headcount`, `funding`, `hiring`), cached by domain; `POST /job/search` for that company, limit 5 (titles, `job_details.source`).
-6. **Playbook**: LLM structured output picks one of a fixed list: `recruiting`, `gtm`, `academic`, `student`, `unknown` (`investor` is a stretch goal). The model never writes free-form API queries.
-7. **Query**: playbook template plus LLM-proposed values, each snapped to a canonical value with autocomplete (free), then `POST /person/search` (or company search), limit 10, minimal `fields`. If fewer than 10 results, relax the strictest filter and retry. Never send an empty result.
-8. **Deliver**: email with cited reasons, a "wrong guess?" link, 10 results (name, title, company, profile link only) and copy-paste curl and Python using the exact filters; plus `/sandbox/{id}` with 2-3 filter pills that fire the second call.
-9. **Route**: high fit gets a Slack card (who, why with citations, estimated credits per month, freshest signal in the results). Low fit: no sales alert.
-10. **Dashboard**: live log of every Crustdata call (endpoint, latency, `X-Credits-Used`), email preview, sandbox, Slack card, and each signup's status.
+## The pipeline
+1. **Intake**: signup `{email, name}`, from the form or a demo button. Each signup has a vendor persona (`persona_id`, default `VENDOR_PERSONA`).
+2. **Free gates**: malformed email; disposable domain; `+alias` normalisation; repeat inbox; the persona's `own_domains` go to an internal branch; its `competitor_domains` go to the human queue.
+3. **`find`** (`app/pipeline/profiles.py`, 1 credit at most): `POST /company/identify` (free), then `/person/search` for the name at the email's company. Every part of the name, then any part. Accept a partial match only if one person fits; a tie is ambiguous. A personal email needs a typed full name that exactly one person has. `/person/identify` is refused on our keys, so it's never called.
+4. **Gates that need an identity**: repeat `crustdata_person_id` goes to a human; a student headline gets the zero-credit guide; unresolved gets the buttons. Never treat every `.ac.in` address as a student (some judges are IIT Kanpur professors).
+5. **`deepen`** (cap now 8): `/person/enrich` for the full profile, `/company/enrich` cached by domain, `/job/search` limit 5.
+6. **Decide**: Claude reads the persona and the evidence, and picks one of that persona's segments or `unknown`, with cited reasons and a short opening. Under 0.6 confidence it asks. The model never writes free-form API queries.
+7. **Query**, for segments with a playbook: template plus LLM-proposed values, each snapped with autocomplete (free), limit 10, minimal `fields`. Under 10 results, relax. Never send an empty result. GTM searches the buyer's title across the market first. Segments without a playbook skip this and get a tailored message.
+8. **Deliver**: email with Claude's opening, cited reasons, a "wrong guess?" link, 10 results (name, title, company, profile link only) and copy-paste curl and Python using the exact filters; plus `/sandbox/{id}` with 2-3 filter pills that fire the second call.
+9. **Route**: a segment with `sales_alert` at a big enough company gets a Slack card (who, how they were matched, why with citations, credit estimate where it applies, freshest signal). Otherwise no sales alert.
+10. **Dashboard**: live log of every call (endpoint, latency, `X-Credits-Used`), email preview, sandbox, Slack card, and each signup's status.
+
+Teammate's ReAct loop goes in `app/pipeline/react_profiles.py`, implementing `find` and `deepen`, selected with `PROFILE_BUILDER=react`. See the docstring in `profiles.py` for the rules.
 
 "Activated" means the signup made a successful second call (a sandbox pill). Sales briefs are counted separately.
 
@@ -58,11 +60,13 @@ Built at ContextCon 04 (IIT Kanpur; Crustdata x Y Combinator), theme "Services, 
 - Every inference shown to a signup or to sales cites its evidence: record, field and date (e.g. "3 open recruiter roles, job/search, posted Oct 2026").
 - Lead with value. Never recite the signup's profile back to them.
 - Result emails contain names, titles, companies and profile links only, never anyone's contact details.
-- Below a confidence threshold, ask (three buttons) instead of guessing.
+- Below a confidence threshold, ask (the persona's buttons) instead of guessing.
+- An opening is written before the search runs, so it never promises specifics, and a vendor with no search never claims to have done anything.
+- Say how each person was matched. On a partial or name-only match, don't state their title, employer or history.
 - Every external failure (Crustdata 4xx/5xx/429, LLM error, email failure) shows in the dashboard log and degrades to a safe path. Nothing crashes mid-demo.
 
 ## Test matrix (signups the agent has never seen)
-Teammate work email (high fit); the same teammate's second email (repeat-identity catch); student Gmail; `iitk.ac.in` faculty; `crustdata.com`; disposable domain; malformed email; unknown or brand-new domain.
+Teammate work email and name (high fit); the same teammate under a second work address (repeat-identity catch); student Gmail with a name; `iitk.ac.in` faculty; `crustdata.com`; disposable domain; malformed email; unknown or brand-new domain.
 
 ## Conventions
 - Secrets in `.env` (template: `.env.example`). Never commit keys.

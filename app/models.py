@@ -9,6 +9,17 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict
 
 
+# Crustdata returns ISO codes in some fields. Person search and people reading an email need names.
+COUNTRY_NAMES = {
+    "ARE": "United Arab Emirates", "AUS": "Australia", "BGD": "Bangladesh", "BRA": "Brazil", "CAN": "Canada",
+    "CHE": "Switzerland", "CHN": "China", "DEU": "Germany", "ESP": "Spain", "FRA": "France",
+    "GBR": "United Kingdom", "IDN": "Indonesia", "IND": "India", "IRL": "Ireland", "ISR": "Israel",
+    "ITA": "Italy", "JPN": "Japan", "KOR": "South Korea", "MEX": "Mexico", "NGA": "Nigeria", "NLD": "Netherlands",
+    "NZL": "New Zealand", "PAK": "Pakistan", "PHL": "Philippines", "POL": "Poland", "SGP": "Singapore",
+    "SWE": "Sweden", "USA": "United States", "VNM": "Vietnam", "ZAF": "South Africa",
+}
+
+
 def dig(obj: Any, *path: str | int, default: Any = None) -> Any:
     """Walks nested data. Unexpected shapes give the default instead of raising."""
     for key in path:

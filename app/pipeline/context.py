@@ -6,7 +6,7 @@ import datetime as dt
 from typing import Any
 
 from app.crustdata.client import BudgetExceeded, CrustdataClient, CrustdataError, RunContext
-from app.models import Company, EvidenceTable, Person
+from app.models import COUNTRY_NAMES, Company, EvidenceTable, Person
 from app.models import dig
 
 ENRICH_FIELDS = ["basic_info", "headcount", "funding", "hiring", "taxonomy"]
@@ -25,17 +25,6 @@ async def add_context(client: CrustdataClient, ctx: RunContext, company: Company
     """Fills in the company in place. Either call can fail and the signup still gets served."""
     await _enrich(client, ctx, company)
     await _jobs(client, ctx, company)
-
-
-# Enrich gives ISO codes, but person search filters on country names.
-COUNTRY_NAMES = {
-    "ARE": "United Arab Emirates", "AUS": "Australia", "BGD": "Bangladesh", "BRA": "Brazil", "CAN": "Canada",
-    "CHE": "Switzerland", "CHN": "China", "DEU": "Germany", "ESP": "Spain", "FRA": "France",
-    "GBR": "United Kingdom", "IDN": "Indonesia", "IND": "India", "IRL": "Ireland", "ISR": "Israel",
-    "ITA": "Italy", "JPN": "Japan", "KOR": "South Korea", "MEX": "Mexico", "NGA": "Nigeria", "NLD": "Netherlands",
-    "NZL": "New Zealand", "PAK": "Pakistan", "PHL": "Philippines", "POL": "Poland", "SGP": "Singapore",
-    "SWE": "Sweden", "USA": "United States", "VNM": "Vietnam", "ZAF": "South Africa",
-}
 
 
 async def _enrich(client: CrustdataClient, ctx: RunContext, company: Company) -> None:

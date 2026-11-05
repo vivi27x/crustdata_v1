@@ -24,6 +24,7 @@ GTM = re.compile(
 )
 CONTACT_DETAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+|\+?\d[\d\s().-]{7,}\d")
 MAX_OPENING = 400
+MAX_REASON = 280
 RECRUITER_ROLE = re.compile(r"\b(recruit\w*|talent|sourcer|hr|human resources)\b", re.I)
 
 
@@ -132,7 +133,12 @@ def decide_by_rules(person: Person, company: Company, table: EvidenceTable, *, d
 
 
 def _clean(value: str) -> str:
+    """For short filter values. Reasons get `_sentence`, or they stop mid-sentence."""
     return " ".join(value.split())[:80]
+
+
+def _sentence(value: str) -> str:
+    return " ".join(value.split())[:MAX_REASON]
 
 
 def _opening(opening: LLMReason, table: EvidenceTable) -> Reason | None:
@@ -152,7 +158,7 @@ def _from_llm(
     for reason in output.reasons:
         cited = [item for item in (table.get(i) for i in reason.evidence_ids) if item is not None]
         if cited and len(cited) == len(reason.evidence_ids):
-            reasons.append(Reason(_clean(reason.claim)[:200], cited))
+            reasons.append(Reason(_sentence(reason.claim), cited))
     segment = persona.segment(output.segment)
     playbook = segment.playbook if segment else Playbook.UNKNOWN
     if not reasons and playbook is not Playbook.UNKNOWN:

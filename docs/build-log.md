@@ -203,13 +203,42 @@ We ran real signups through Claude and read the emails. Every test passed, and f
 - **Identify is gone, not hidden behind a flag.** The simulator returns 403 for it, as the real key does, so tests can't pass on a path that can't run.
 - **The ReAct loop has a clean join point.** `find` and `deepen` have fixed signatures, and a crash, hang or missing loop falls back to the basic builder. That let two people work without waiting on each other.
 
+## The report became the profile
+A teammate's ReAct loop writes a cited markdown report. We'd built a contract, `find` and `deepen` returning Python objects, before seeing that output. When a sample arrived, nothing in the app could read it.
+
+### We changed our contract, not their output
+- **Tried first:** a throwaway harness feeding the report through the old join point. Claude used it, but its identity proof, namesakes and caveats had no natural home in those objects.
+- **Worked:** the loop returns its report from one function, and `profile_doc.py` reads it. Teammates keep working, and a person can open and check the same file the agent used.
+- **Kept from the old design:** the cheap name search runs first. A repeat or a clear student stops for about 0.13 credits, not 7.42.
+
+### More evidence didn't mean more confidence
+- **Problem:** with 38 rows of research, Claude reached 55% and asked. The basic builder, with 13 rows, reached 60%. That's one run each, but it pointed at the real issue: selling and recruiting don't describe a staff engineer, however much we know about them.
+- **Worked:** a builder segment. The same report now reaches 85% on 9 of 9 runs.
+- **Note:** for a data API, engineers may be the main audience. Three of our first test signups stalled for this reason before we saw it.
+
+### Limits written for the old design
+- **Problem:** the report took about 3 minutes and 7.42 credits, against 25 s and 8 credits. With its credits counted, the budget ran out and company research was skipped without any error.
+- **Worked:** 180 s for a report, 15 credits a signup, and a global cap of 2,000, because 200 would have stopped the app after about 16 signups. The credit reconciler charges anything the loop spent outside our client, so totals stay honest.
+
+### Research must not be quoted back at people
+- **Problem:** email citations print the cited fact, so a line about commits authored with someone's address could land in their inbox.
+- **Worked:** Claude only sees work facts. Namesakes and identity proof stay in the dashboard, GitHub trails are dropped, and contact details are masked at parse time. Our first phone pattern also matched dates, so it now needs a plus sign or ten straight digits.
+
+### Reading the email again
+All of these passed every test. We found them by reading what a real person would receive.
+- **Reasons stopped mid-sentence.** A helper for short filter values clipped them at 80 characters, in every real email since v1. Our own log output was truncated too, which hid it.
+- **The opening overclaimed.** It said "companies building AI search products", but the search filtered on software, India and size. Rewording the prompt helped only partly: the next version said "the market you serve".
+- **Worked:** the persona now says these are a sample to try the API on, the email states what was searched, word for word from the request, and the subject makes no claim about their market. The result reads better as well: real records as test data for a vector database.
+- **Citations recited their company back to them,** with long URLs. They're now short.
+
 ## What this build still hasn't proved
 Proved on real data: the request and response shapes for company identify, enrich, job search, person search, company search and autocomplete; both query playbooks; a sandbox pill flipping a signup to Activated; and a send accepted by Resend.
 
 Still open:
 
 - The repeat-identity catch on real data, across two addresses for one real person.
-- The ReAct loop, which isn't merged yet.
+- The ReAct loop itself, which isn't merged. We've tested its sample output, not the loop: real timing, failure rate and report quality across different people are unknown.
+- The allowed `status` and `confidence` values in a report. We've only seen `resolved` and `confirmed`, and anything else asks.
 - How consistent Claude is. It changed its mind on one company before the persona wording was fixed, and we've only rerun that case twice since.
 - The academic playbook on real data, because `scholar-articles` is returning 503.
 - Delivery to a real inbox, and real Slack posts.

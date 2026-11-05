@@ -32,7 +32,7 @@ RULES = """Rules:
 - Rows starting "Caveat:" limit what you can claim. Never present a disputed fact as settled.
 - A row's source says how we matched the person. "part of the name" or "name only" means it may be someone else, so lean on the company rows, and never mention their title, employer or history in the opening."""
 
-OPENING_WITH_SEARCH = """opening: one or two sentences, under 280 characters, that start their email. Say that we ran a first search for them and why it suits their work. It's written before the search runs, so never promise a number, a name or anything about the results. Lead with the value and never recite their profile back to them. Cite the evidence ids it relies on."""
+OPENING_WITH_SEARCH = """opening: one or two sentences, under 280 characters, that start their email. Say that we ran a first search for them and why it suits their work. It's written before the search runs, and a search only filters on job title, industry, country and company size. So never promise a number or a name, and never say what the results build, sell or need. Lead with the value and never recite their profile back to them. Cite the evidence ids it relies on."""
 
 OPENING_NO_SEARCH = """opening: one or two sentences, under 280 characters, that start their email. Suggest the one most useful way for them to start, and why it suits their work. Nothing has been done or set up for them, so never claim otherwise. Lead with the value and never recite their profile back to them. Cite the evidence ids it relies on."""
 

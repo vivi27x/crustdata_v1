@@ -166,7 +166,7 @@ def apply(report: Report, person: Person, company: Company) -> tuple[Person, Com
         country=places[-1] if len(places) > 1 else "",
         profile_url=meta.linkedin_url,
         match_method="report",
-        match_note=f"identity {meta.confidence or 'unrated'} in the profile report",
+        match_note=f"identity {meta.confidence or 'unrated'}",
         summary=mask(meta.persona)[:MAX_FACT],
         employer=meta.current_company,
         employer_domain=meta.company_domain,

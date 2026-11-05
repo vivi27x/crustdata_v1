@@ -43,7 +43,7 @@
       "id": "builder",
       "label": "Building a product",
       "look_for": "Their own role is technical: engineers, technical founders and data teams building software, data products or AI agents, who would call an API. Judge by their role, not by what their company sells.",
-      "first_value": "Real companies in their market from the API, with the code that found them.",
+      "first_value": "A sample of real companies so they can see the data and the code. It's a sample to try the API on, so never call these companies their market, their customers or their users.",
       "playbook": "builder"
     },
     {

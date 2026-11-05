@@ -31,7 +31,7 @@ function renderKpis(k) {
   const tiles = [
     ["Time to first result", k.avg_ttfr_s === null ? "–" : `${k.avg_ttfr_s} s`, "average, served signups"],
     ["Non-empty results", k.non_empty_rate === null ? "–" : `${k.non_empty_rate}%`, `${k.served} served`],
-    ["Credits per served signup", k.credits_per_served === null ? "–" : k.credits_per_served, `cap 8, ${k.total_credits} total`],
+    ["Credits per served signup", k.credits_per_served === null ? "–" : k.credits_per_served, `${k.total_credits} total`],
     ["Activations", k.activations, "made a second call"],
     ["Sales briefs", k.briefs_sent, `${k.alerts_suppressed} alerts suppressed`],
     ["Human queue", k.abuse_catches, "held for a person"],

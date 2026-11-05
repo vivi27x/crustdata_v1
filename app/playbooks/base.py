@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from collections.abc import Callable
 from typing import Any
 
-from app.models import dig
+from app.models import COUNTRY_NAMES, dig
 
 TITLE = "experience.employment_details.current.title"
 SENIORITY = "experience.employment_details.current.seniority_level"
@@ -154,7 +154,7 @@ def company_rows(data: Any) -> list[dict[str, Any]]:
             "country": dig(company, "locations", "country", default=""),
             # The same row works in a results table: company, size, country, link.
             "title": dig(company, "basic_info", "employee_count_range", default=""),
-            "company": dig(company, "locations", "country", default=""),
+            "company": COUNTRY_NAMES.get(raw_country := dig(company, "locations", "country", default=""), raw_country),
             "url": f"https://{domain}" if (domain := dig(company, "basic_info", "primary_domain", default="")) else "",
         })
     return [r for r in rows if r["name"]]

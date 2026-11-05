@@ -40,10 +40,12 @@ def company_ladder(industry: str, country: str, exclude_domain: str) -> list[Run
         place.append(cond("basic_info.primary_domain", "!=", exclude_domain))
     size = [cond("headcount.total", "=>", 50), cond("headcount.total", "=<", 1000)]
     growth = [cond("headcount.growth_percent.6m", "=>", 10)]
+    kind = f"{industry} companies" if industry else "companies"
+    where = f" in {country}" if country else ""
     return [
-        Rung("Growing companies, 50-1000 people", _company_body([*market, *place, *size, *growth])),
-        Rung("Companies with 50-1000 people, any growth", _company_body([*market, *place, *size])),
-        Rung("Companies with 50-1000 people, any industry", _company_body([*place, *size])),
+        Rung(f"Growing {kind}{where}, 50-1000 people", _company_body([*market, *place, *size, *growth])),
+        Rung(f"{kind[0].upper()}{kind[1:]}{where}, 50-1000 people, any growth", _company_body([*market, *place, *size])),
+        Rung(f"Companies{where} with 50-1000 people, any industry", _company_body([*place, *size])),
     ]
 
 

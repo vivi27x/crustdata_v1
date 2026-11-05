@@ -57,8 +57,7 @@ def headline(decision: Decision, outcome: QueryOutcome) -> str:
         guessed_market = decision.decided_by == "intent"  # A button says what they do, not who they sell to.
         return companies if dropped_market or guessed_market else f"{companies} that fit your market"
     if decision.playbook is Playbook.BUILDER:
-        any_market = outcome.primary and "any industry" in outcome.primary.label
-        return f"{count} real companies to try the API on" if any_market else f"{count} companies in your market"
+        return f"{count} real companies to try the API on"
     if decision.playbook is Playbook.ACADEMIC:
         return f"{count} papers for your research"
     if decision.playbook is Playbook.INVESTOR:
@@ -117,6 +116,7 @@ def render_results(
         rows=table_rows(kind, outcome.rows),
         companies=outcome.supporting_rows,
         relaxed=relaxed_note(outcome),
+        searched=outcome.primary.label if outcome.primary else "",
         opening=decision.opening.to_dict() if decision.opening else None,
         reasons=[r.to_dict() for r in decision.reasons],
         code=code_blocks(outcome),

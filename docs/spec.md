@@ -16,10 +16,14 @@ CrustFlow works for a vendor, described in `app/personas/`: what it sells, who i
 |---|---|---|---|---|
 | recruiting | Head of Talent at a startup (e.g. priya@hirefast.in) | open roles in job search; recruiting titles | person search for an open role: title + location, limit 10 | 10 matching profiles + code |
 | gtm | Founder, RevOps, growth, AI-SDR builder | title; B2B SaaS taxonomy | company search for their ICP (growth, size, industry), then person search for buyers there | 5 companies + 10 buyer profiles + code |
+| builder | Engineers, technical founders and data teams building on the API | their own role is technical, whatever their company sells | company search for a sample of real companies | 10 companies, code, sandbox; no sales alert |
 | academic | Faculty or researcher (`.ac.in` / `.edu`, title Professor / Researcher) | profile title, department | web search (scholar-author / scholar-articles) in their field, or person search for researchers | relevant researchers or papers + code |
 | student | Student (`.ac.in` / `.edu` or headline "Student") | profile headline | none (zero credit) | quickstart for free endpoints; no sales alert |
 | unknown | Gmail or unresolved, low confidence | nothing reliable | none | "What are you building?" email with 3 buttons: Recruiting / Sales & GTM / Investing |
 | investor (stretch) | VC / PE | company taxonomy | person search: founders at fast-growing startups | 10 founders + watcher config |
+
+## Profile reports
+A ReAct loop researches each signup and writes a `user-profile/v1` report, which is the profile the rest of the pipeline uses. A cheap name search runs first, so repeats and clear students never trigger it. A late, crashed or invalid report falls back to the basic builder. See `app/pipeline/profile_doc.py`.
 
 ## Gates (run before any paid call)
 - Malformed email: reject with a friendly message.
@@ -34,7 +38,7 @@ Crustdata declined to enable `/person/identify`, so a signup gives a name and we
 
 A personal email gives no company. A typed full name that exactly one person has is accepted and marked `name_only`, and `/person/enrich` (1 credit) then gives the employer's domain. Anything else gets the buttons.
 
-Each signup's budget starts at 1 credit and rises to 8 only when a company or a non-student person resolves. The 8-credit cap covers the agent's own work; sandbox pills count separately, at most 3 per sandbox, and each is cached so a re-click costs nothing.
+Each signup's budget starts at 1 credit and rises to 15 only when a company or a non-student person resolves. The 15-credit cap covers the agent's own work; sandbox pills count separately, at most 3 per sandbox, and each is cached so a re-click costs nothing.
 
 ## Acceptance criteria
 1. **Work-email signup**: company identify (free), then a name search at that company; company enrich (cached) and job search (limit 5) follow; the email lands with cited reasons, 10 results and curl + Python within 60 s (target 15-30 s). Total credits at most 8, summed from `X-Credits-Used`.

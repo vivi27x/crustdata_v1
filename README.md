@@ -12,15 +12,15 @@ Built at ContextCon 04 (Crustdata x Y Combinator), theme "Services, Replaced", c
 
 Solutions engineers build a custom proof of concept for each promising account. Vendors pay for that: about $123k-$138k base in the US, with one engineer covering about four account executives (sources in [docs/research.md](docs/research.md)). So it only happens for the biggest deals.
 
-Everyone else signs up, gets a key and the docs, doesn't know what to try first, and leaves. CrustFlow does that first job for every signup, for a few credits each.
+Everyone else signs up, gets a key and the docs, doesn't know what to try first, and leaves. CrustFlow does that first job for every signup, for about 5 to 13 credits each.
 
 ## What it does today
 
 No one steps in between the signup and the finished work:
 
 1. **Screens the signup** for free: malformed, disposable, repeat inbox, internal and competitor addresses.
-2. **Finds the person** by matching their name against the people at their email's company.
-3. **Researches them:** full profile, company, funding, headcount and open roles.
+2. **Finds the person** with a cheap name match at their email's company, so repeats and clear students stop here.
+3. **Researches them:** a ReAct agent writes a cited profile report, which becomes the evidence for everything after it. If it's late or wrong, a basic builder takes over.
 4. **Decides** with Claude, using the vendor's persona and that evidence. Claude picks a segment from the vendor's fixed list and writes a short opening. Each claim must cite evidence from a real response, or it's dropped.
 5. **Does the work:** for Crustdata, a search built from fixed templates, with every value checked against autocomplete. It widens the search if results are thin, and says so in the email.
 6. **Delivers** the results, the curl and Python that produced them, and a sandbox where one click makes their second call.
@@ -36,6 +36,7 @@ Measured on 6 Nov 2026 against the live Crustdata API and Claude, with sending t
 | Head of Talent at an AI infrastructure startup | Recruiting, 0.90 | 10 engineers for a role they have open | 5.58 | 9.6 s |
 | An ATS vendor, role address only | GTM, 0.85 | 10 Heads of Talent Acquisition | 4.45 | 8.1 s |
 | Founder of a supply-chain finance company | GTM, 0.60 | 10 CFOs at manufacturers | 5.46 | 7.6 s |
+| Staff engineer at a vector database startup, with a profile report | Builder, 0.85 on 9 of 9 runs | 10 real companies to try the API on | 12.85 | 8-11 s, plus about 3 minutes for the report |
 | Automation software company, role address only | Unknown, 0.30 | Asked with buttons | 2.15 | 6.3 s |
 
 The same signup gets a different result per vendor. Run as WisprFlow, an engineer gets a suggestion to dictate prompts to their coding tools, and no search runs.
@@ -71,13 +72,17 @@ flowchart TD
     A[Name and email] --> B[Free gates]
     B -->|stop| H[Human queue or rejected]
     B --> C["find: who is this? (1 credit at most)"]
-    C --> D[Repeat, student and unresolved checks]
+    C --> D[Repeat and student checks]
     D -->|repeat| H
     D -->|student| S[Free guide, no sales alert]
-    D -->|unresolved| Q[Ask with the vendor's buttons]
-    D --> E["deepen: person and company profiles"]
-    P[Vendor persona] --> F
-    E --> F[Claude picks a segment, with cited reasons]
+    D --> L["ReAct agent writes the profile report (up to 3 minutes)"]
+    L -->|late or invalid| E[Basic builder]
+    L --> X[Report checks: repeat, student, unresolved]
+    X -->|unresolved| Q[Ask with the vendor's buttons]
+    E --> F
+    X --> Y[Company research]
+    Y --> F
+    P[Vendor persona] --> F[Claude picks a segment, with cited reasons]
     F -->|not confident| Q
     F -->|data vendor| G[Search, relax, snap]
     F -->|other vendor| M[Tailored message]
@@ -103,7 +108,8 @@ flowchart TD
 - **Spend is capped before each call.** Budgets start at 1 credit and rise to 8 only once someone is worth serving. If a retry would pass the cap, the limit shrinks to fit.
 - **The emailed code reproduces the emailed rows.** Results are never merged across retries.
 - **A vendor is a file.** Copy `app/personas/whisprflow.json` to add one: what it sells, who it's for and what to look for. Segments with a Crustdata playbook run a search, and the rest get a tailored message.
-- **The profile step is swappable.** `app/pipeline/profiles.py` defines `find` and `deepen`. A ReAct loop can replace either with `PROFILE_BUILDER=react`, and any failure falls back to the basic builder.
+- **The report is the contract.** The ReAct loop returns a `user-profile/v1` report (`app/pipeline/profile_doc.py`), which a person can read and check. Set `PROFILE_BUILDER=react` to use it, and any failure falls back to the basic builder. `scripts/try_report.py <file>` runs a report through the real pipeline with sending off.
+- **Research isn't quoted back at people.** Claude never sees ruled-out namesakes or identity proof, GitHub trails stay out of emails, and contact details are masked.
 
 ## Approaches we tried
 
@@ -117,6 +123,10 @@ flowchart TD
 | Find 5 companies, then buyers there | Failed on real data: five companies rarely have the exact title, so results fell back to unrelated executives |
 | **Search the buyer's title across the market** | **Chosen.** Cheaper, and the people match what the opening says |
 | One vendor, hard-coded | Replaced with personas, so Claude decides what to look for from a description of the vendor |
+| The loop fills Python objects in two steps | Dropped once we saw its real output: a cited report holds more, and identity proof and caveats had nowhere to go |
+| **The loop's report is the profile, after a cheap check** | **Chosen.** Repeats and students stop for about 0.13 credits, not 7.42 |
+| Fit engineers into the existing segments | Failed: a full profile still stalled at 55%, because selling and recruiting don't describe them |
+| **A builder segment** | **Chosen.** 85% on 9 of 9 runs |
 
 The full record is in [docs/build-log.md](docs/build-log.md).
 
@@ -125,7 +135,7 @@ The full record is in [docs/build-log.md](docs/build-log.md).
 **How we tested it:**
 - Unit and end-to-end tests run against a simulator that evaluates real filters, charges measured credits and rejects what the real API rejected.
 - The test matrix runs 21 signups, including messy input.
-- Real signups ran through the live API and Claude, and we read every email. That caught what tests couldn't: an opening claiming setup that never happened, and an ATS vendor's customer jobs read as its own.
+- Real signups ran through the live API and Claude, and we read every email. That caught what tests couldn't: reasons cut off mid-sentence, an opening claiming setup that never happened, results described as more specific than the search was, and an ATS vendor's customer jobs read as its own.
 
 **What we left out:** resuming after a crash, a person's approve button on the human queue, watchers for follow-up, and multi-tenant accounts.
 
@@ -150,7 +160,7 @@ The probe checks our assumptions against the real API and prints the table for `
 | `CRUSTDATA_MODE` | `sim`, `live`, `record` or `replay` |
 | `CRUSTDATA_API_KEY` | Your Crustdata key |
 | `VENDOR_PERSONA` | The vendor to run as: a file in `app/personas/` |
-| `PROFILE_BUILDER` | `basic`, or `react` for a ReAct loop in `app/pipeline/react_profiles.py` |
+| `PROFILE_BUILDER` | `basic`, or `react` to use reports from `build_report` in `app/pipeline/react_profiles.py` |
 | `ANTHROPIC_API_KEY`, `LLM_MODEL` | Claude. Without a key, the rules classifier runs |
 | `ANTHROPIC_WORKSPACE_ID` | Only for a key that isn't scoped to a workspace |
 | `EMAIL_LIVE`, `EMAIL_API_KEY`, `EMAIL_FROM`, `EMAIL_ALLOWLIST` | Resend. Real sends go only to allowlisted addresses |

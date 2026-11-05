@@ -331,3 +331,49 @@ def test_the_prompt_keeps_emails_about_work():
     assert "Never mention their education" in prompt
     assert 'Rows starting "Caveat:"' in prompt
     assert "Judge by their role" in prompt
+
+
+# ---- What reading a real email showed ----
+
+
+async def test_reasons_keep_their_whole_sentence(services):
+    claim = "You work hands-on as an engineer on database performance, so you would likely call an API directly rather than buy one."
+    result = output("builder", icp_industry="Software Development")
+    result.reasons[0].claim = claim
+    services.llm = StubLLM(result)
+    signup = await run(services, "alex@northwindai.io", "Alex Mercer")
+    assert signup["decision"]["reasons"][0]["claim"] == claim
+    assert claim in signup["email_html"]
+
+
+async def test_the_email_says_exactly_what_was_searched(services):
+    services.llm = StubLLM(output("builder", icp_industry="Software Development", target_country="United States"))
+    signup = await run(services, "alex@northwindai.io", "Alex Mercer")
+    label = signup["attempts"][-1]["label"]
+    assert f"What we searched: {label}" in signup["email_html"]
+    assert "Software Development companies" in signup["attempts"][0]["label"]
+    assert "in your market" not in signup["email_subject"], "we filtered on industry, not on their market"
+
+
+async def test_citations_dont_recite_the_company_back_to_them(monkeypatch, services):
+    long_fact = "HireFast runs recruiting software for Indian startups " + "and much more besides " * 12
+    use_loop(monkeypatch, services, Loop(SAMPLE.replace("HireFast runs recruiting software for Indian startups.", long_fact)))
+    result = output("recruiting", target_role="Backend Engineer")
+    services.llm = StubLLM(result)
+    signup = await run(services)
+    cited = next(r for r in services.llm.rows if r["value"].startswith("HireFast runs"))
+    result.opening.evidence_ids = [cited["id"]]
+    result.reasons[0].evidence_ids = [cited["id"]]
+    again = await run(services, "second.signup@hirefast.in", "Second Person")
+    assert "and much more besides and much more besides and much more besides" not in again["email_html"]
+
+
+def test_company_tables_show_country_names():
+    from app.playbooks.base import company_rows
+
+    rows = company_rows({"companies": [{"basic_info": {"name": "Acme"}, "locations": {"country": "IND"}}]})
+    assert rows[0]["company"] == "India"
+
+
+def test_an_opening_cant_describe_more_than_the_filters_do():
+    assert "never say what the results build" in system_prompt(CRUSTDATA)

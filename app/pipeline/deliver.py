@@ -50,7 +50,7 @@ def table_rows(kind: str, rows: list[dict[str, Any]]) -> list[dict[str, str]]:
 def headline(decision: Decision, outcome: QueryOutcome) -> str:
     count = len(outcome.rows)
     label = outcome.primary.label if outcome.primary else ""
-    if decision.playbook is Playbook.GTM:
+    if decision.playbook is Playbook.GTM and outcome.supporting_rows:
         companies = f"{count} buyers at {len(outcome.supporting_rows)} companies"
         dropped_market = outcome.supporting and "any industry" in outcome.supporting.label
         return companies if dropped_market else f"{companies} that fit your market"

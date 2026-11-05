@@ -306,15 +306,15 @@ async def run_signup(s: Services, signup_id: str) -> None:
     )
     store_decision(signup_id, decision, table.items)
 
-    if decision.playbook is Playbook.STUDENT:
-        await nurture_student(s, signup_id, email.lookup)
-        return
     if (
         decision.playbook is Playbook.UNKNOWN
         or decision.confidence < settings.classify_confidence_min
         or not decision.reasons
     ):
         await ask_intent(s, signup_id, email.lookup, "Not confident enough to guess, so we asked")
+        return
+    if decision.playbook is Playbook.STUDENT:
+        await nurture_student(s, signup_id, email.lookup)
         return
 
     await query_and_deliver(s, ctx, signup_id, email.lookup, person, company, decision)

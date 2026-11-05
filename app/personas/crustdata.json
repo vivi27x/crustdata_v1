@@ -26,7 +26,7 @@
     {
       "id": "recruiting",
       "label": "Recruiting",
-      "look_for": "They hire or source people: talent, recruiting, HR or staffing roles, a recruiting product, or many open roles to fill.",
+      "look_for": "They hire or source people as their job: recruiters, talent teams, staffing agencies, or a company with many open roles of its own.",
       "first_value": "Real candidates for a role they have open, with the code that found them.",
       "playbook": "recruiting",
       "sales_alert": true
@@ -34,7 +34,7 @@
     {
       "id": "gtm",
       "label": "Sales & GTM",
-      "look_for": "They sell, or build tools for people who sell: founders of B2B companies, sales, RevOps, growth, or AI SDR builders.",
+      "look_for": "They sell something, or build tools for people who sell: founders of B2B companies, sales, RevOps, growth, AI SDR builders, and software vendors of any kind, including those selling to recruiters or HR teams.",
       "first_value": "Real buyers at companies that fit their market, with the code that found them.",
       "playbook": "gtm",
       "sales_alert": true

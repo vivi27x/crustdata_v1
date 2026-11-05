@@ -25,6 +25,7 @@ from app.playbooks.base import (
 TARGET_PEOPLE = 10
 TARGET_COMPANIES = 5
 ENOUGH_COMPANIES = 3  # Enough to find buyers at. Relaxing past this spends what the people search needs.
+ENOUGH_BUYERS = 5  # A direct search that finds this many beats a wider one with vaguer titles.
 FALLBACK_ROLE = "Software Engineer"
 TITLE_FIELD = "experience.employment_details.current.title"
 PERSON_AUTOCOMPLETE = "/person/search/autocomplete"
@@ -209,6 +210,12 @@ async def run_gtm(
     country = await snap(
         client, ctx, COMPANY_AUTOCOMPLETE, "locations.country", slots.target_country, outcome, closed_list=True
     )
+    buyer = await snap(client, ctx, PERSON_AUTOCOMPLETE, TITLE_FIELD, strip_padding(slots.buyer_title), outcome)
+    if buyer:
+        await _people(client, ctx, outcome, gtm.direct_ladder(buyer, industry, country))
+        if len(outcome.rows) >= ENOUGH_BUYERS:
+            return
+    direct_primary, direct_rows = outcome.primary, outcome.rows
     best, companies = await _run_ladder(
         client, ctx, outcome, "/company/search",
         gtm.company_ladder(industry, country, own_domain),
@@ -219,9 +226,9 @@ async def run_gtm(
     outcome.supporting, outcome.supporting_rows = best, companies
     domains = [c["domain"] for c in companies if c.get("domain")]
     if domains:
-        buyer = strip_padding(slots.buyer_title)
-        buyer = await snap(client, ctx, PERSON_AUTOCOMPLETE, TITLE_FIELD, buyer, outcome)
         await _people(client, ctx, outcome, gtm.buyer_ladder(domains, buyer))
+    if len(outcome.rows) < len(direct_rows):  # The direct search was still the better answer.
+        outcome.primary, outcome.rows, outcome.supporting, outcome.supporting_rows = direct_primary, direct_rows, None, []
 
 
 async def run_academic(client: CrustdataClient, ctx: RunContext, decision: Decision, outcome: QueryOutcome) -> None:

@@ -220,13 +220,24 @@ async def test_student_rule_only_applies_to_vendors_with_that_segment(services):
 # ---- Relevance for GTM ----
 
 
-async def test_the_buyers_title_comes_first_for_gtm(services):
-    services.llm = StubLLM(output(
-        "gtm", icp_industry="Software Development", buyer_title="Head of Talent", target_country="India",
-    ))
+async def test_gtm_searches_the_buyers_title_directly(services):
+    """Five companies rarely have the exact title, so the market gets searched first."""
+    services.llm = StubLLM(output("gtm", icp_industry="Software Development", buyer_title="Account Executive"))
     signup = await run(services, "alex@northwindai.io", "Alex Mercer")
-    labels = [a["label"] for a in signup["attempts"]]
-    assert any("at these companies" in label for label in labels), labels
+    assert signup["attempts"][0]["endpoint"] == "/person/search"
+    assert "/company/search" not in endpoints(signup), "enough buyers means no second search to pay for"
+    assert signup["result_rows"] and "buyers at" not in signup["email_subject"]
+    assert not signup.get("companies")
+    for pill in signup["pills"]:
+        assert pill["id"] != "sales_titles", "a sales filter would fight the buyer title"
+
+
+async def test_gtm_falls_back_to_companies_when_the_title_is_too_rare(services):
+    services.llm = StubLLM(output("gtm", icp_industry="Software Development", buyer_title="Chief Unicorn Officer"))
+    signup = await run(services, "alex@northwindai.io", "Alex Mercer")
+    assert "/company/search" in endpoints(signup)
+    assert signup["result_rows"]
+    assert db.credits_for(signup["id"]) <= services.settings.budget_standard
 
 
 async def test_an_email_never_claims_a_market_fit_it_dropped(services):
@@ -235,3 +246,23 @@ async def test_an_email_never_claims_a_market_fit_it_dropped(services):
     if any("any industry" in a["label"] for a in signup["attempts"]):
         assert "that fit your market" not in signup["email_subject"]
         assert "any industry" in signup["email_html"]
+
+
+# ---- What the real run taught us ----
+
+
+async def test_a_doubtful_student_guess_asks_instead(services):
+    """Claude once called an intern a student at 55%, under the bar, and the bar was skipped."""
+    services.llm = StubLLM(output("student", confidence=0.55))
+    signup = await run(services, "priya@hirefast.in", "Priya Sharma")
+    assert signup["status"] == Status.AWAITING_INTENT
+
+
+def test_an_opening_can_only_claim_what_is_true_when_it_is_written():
+    assert "Nothing has been done or set up" in system_prompt(WISPR)
+    assert "never promise" in system_prompt(CRUSTDATA)
+    assert "ran a first search" not in system_prompt(WISPR)
+
+
+def test_a_vendor_with_no_search_is_not_told_about_search_slots():
+    assert "target_role" not in system_prompt(WISPR)

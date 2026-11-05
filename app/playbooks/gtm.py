@@ -5,8 +5,8 @@ from __future__ import annotations
 from typing import Any
 
 from app.playbooks.base import (
-    COMPANY_FIELDS, DOMAIN, INDUSTRY, SENIORITY, TITLE, PillDef, Rung, add_condition, cond, conditions_of, person_body,
-    replace_condition,
+    COMPANY_FIELDS, COUNTRY, DOMAIN, EMPLOYER_INDUSTRY, EMPLOYER_SIZE, INDUSTRY, SENIORITY, TITLE, PillDef, Rung,
+    add_condition, cond, conditions_of, person_body, replace_condition,
 )
 
 # Every value here was checked against company autocomplete, so Claude can't pick one that won't match.
@@ -47,6 +47,23 @@ def company_ladder(industry: str, country: str, exclude_domain: str) -> list[Run
     ]
 
 
+def direct_ladder(buyer_title: str, industry: str, country: str) -> list[Rung]:
+    """One search for the buyer's title across the whole market.
+
+    It costs less than finding companies first, and it finds far more: five companies rarely have
+    the exact title, so that route used to fall back to whichever executives happened to be there.
+    """
+    title = cond(TITLE, "(.)", buyer_title)
+    market = [cond(EMPLOYER_INDUSTRY, "in", [industry])] if industry else []
+    place = [cond(COUNTRY, "=", country)] if country else []
+    size = [cond(EMPLOYER_SIZE, "=>", 50), cond(EMPLOYER_SIZE, "=<", 1000)]
+    where = f"{buyer_title} in {industry}" if industry else buyer_title
+    return [
+        Rung(f"{where}, 50-1000 people", person_body([title, *market, *place, *size])),
+        Rung(where, person_body([title, *market, *place])),
+    ]
+
+
 def buyer_ladder(domains: list[str], buyer_title: str = "") -> list[Rung]:
     at_companies = cond(DOMAIN, "in", domains)
     rungs = [
@@ -61,16 +78,27 @@ def buyer_ladder(domains: list[str], buyer_title: str = "") -> list[Rung]:
 
 def pills(body: dict[str, Any]) -> list[PillDef]:
     has_seniority = any(c["field"] == SENIORITY for c in conditions_of(body))
-    result = [
-        PillDef(
-            "recent", "Recently changed jobs", "New leaders often buy new tools in their first 90 days.",
-            "/person/search", add_condition(body, cond("recently_changed_jobs", "=", True)),
-        ),
-        PillDef(
+    has_title = any(c["field"] == TITLE for c in conditions_of(body))
+    result = [PillDef(
+        "recent", "Recently changed jobs", "New leaders often buy new tools in their first 90 days.",
+        "/person/search", add_condition(body, cond("recently_changed_jobs", "=", True)),
+    )]
+    if has_title:  # Their buyer's title is already set, so widen the search instead of narrowing it.
+        if any(c["field"] == EMPLOYER_SIZE for c in conditions_of(body)):
+            result.append(PillDef(
+                "any_size", "Any company size", "Removes the 50-1000 people filter.",
+                "/person/search", replace_condition(body, EMPLOYER_SIZE, lambda c: None),
+            ))
+        if any(c["field"] == COUNTRY for c in conditions_of(body)):
+            result.append(PillDef(
+                "worldwide", "Worldwide", "Removes the country filter.",
+                "/person/search", replace_condition(body, COUNTRY, lambda c: None),
+            ))
+    else:
+        result.append(PillDef(
             "sales_titles", "Sales leaders", "Adds a title filter for sales.",
             "/person/search", add_condition(body, cond(TITLE, "(.)", "Sales")),
-        ),
-    ]
+        ))
     if has_seniority:
         result.append(PillDef(
             "cxo", "CXO only", "Narrows seniority to the C-suite.",

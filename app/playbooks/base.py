@@ -15,6 +15,8 @@ DOMAIN = "experience.employment_details.current.company_website_domain"
 COUNTRY = "basic_profile.location.country"
 LOCATION = "basic_profile.location.full_location"
 INDUSTRY = "taxonomy.professional_network_industry"
+EMPLOYER_INDUSTRY = "experience.employment_details.current.company_industries"
+EMPLOYER_SIZE = "experience.employment_details.current.company_headcount_latest"
 UPDATED_AT = "metadata.updated_at"
 
 PERSON_FIELDS = [

@@ -265,7 +265,8 @@ class World:
             title, seniority, _ = rng.choices(ROLES, weights=weights)[0]
             city, country = rng.choices(CITIES, weights=[9, 4, 4, 4, 3, 5, 5, 3, 4, 3, 2, 2])[0]
             first, last = rng.choice(FIRST), rng.choice(LAST)
-            employer = rng.choice(employers)["basic_info"]
+            employer_row = rng.choice(employers)
+            employer = employer_row["basic_info"]
             slug = f"{first}-{last}-{index}".lower()
             year, month = rng.choice([2023, 2024, 2025, 2026]), rng.randint(1, 10)
             self.people.append({
@@ -279,6 +280,7 @@ class World:
                 "experience": {"employment_details": {"current": [{
                     "name": employer["name"], "title": title, "company_name": employer["name"],
                     "company_website_domain": employer["primary_domain"], "seniority_level": seniority,
+                    "company_industries": employer["industries"], "company_headcount_latest": employer_row["headcount"]["total"],
                     "start_date": f"{year}-{month:02d}-01",
                 }]}},
                 "social_handles": {"professional_network_identifier": {"profile_url": f"https://example.com/profiles/{slug}"}},

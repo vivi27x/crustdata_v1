@@ -99,12 +99,14 @@ def _row_to_signup(row: sqlite3.Row) -> dict[str, Any]:
     return signup
 
 
-def create_signup(email_raw: str) -> dict[str, Any]:
+def create_signup(email_raw: str, **fields: Any) -> dict[str, Any]:
     signup_id = uuid.uuid4().hex[:12]
     _execute(
         "INSERT INTO signups (id, email_raw, status, created_at) VALUES (?, ?, 'received', ?)",
         (signup_id, email_raw, time.time()),
     )
+    if fields:
+        update_signup(signup_id, **fields)
     return get_signup(signup_id)  # type: ignore[return-value]
 
 

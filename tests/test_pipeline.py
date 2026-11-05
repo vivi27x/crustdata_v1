@@ -10,8 +10,16 @@ from app.models import Status
 from app.pipeline.run import process_intent, process_signup, run_pill
 
 
-async def run(services, raw):
-    signup = db.create_signup(raw)
+NAMES = {
+    "priya.sharma.dev@gmail.com": "Priya Sharma",
+    "rohan.codes@gmail.com": "Rohan Kulkarni",
+    "meera.ops@gmail.com": "Meera Joshi",
+    "private.person@gmail.com": "Private Person",
+}
+
+
+async def run(services, raw, name=None):
+    signup = db.create_signup(raw, name=NAMES.get(raw, "") if name is None else name)
     await process_signup(services, signup["id"])
     return db.get_signup(signup["id"])
 
@@ -75,7 +83,8 @@ async def test_repeat_identity_second_email_goes_to_human(services):
 
 async def test_simultaneous_signups_for_one_person_let_exactly_one_through(services):
     """Both finish identify before either is stored, which is what a plain lookup gets wrong."""
-    a, b = db.create_signup("priya@hirefast.in"), db.create_signup("priya.sharma.dev@gmail.com")
+    a = db.create_signup("priya@hirefast.in", name="Priya Sharma")
+    b = db.create_signup("priya.sharma.dev@gmail.com", name="Priya Sharma")
     await asyncio.gather(process_signup(services, a["id"]), process_signup(services, b["id"]))
     statuses = sorted(db.get_signup(x["id"])["status"] for x in (a, b))
     assert statuses == ["delivered", "human_queue"]
@@ -137,7 +146,7 @@ async def test_disposable_domain_goes_to_human_queue(services):
 async def test_competitor_goes_to_human_queue(services):
     signup = await run(services, "sam@zoominfo.com")
     assert signup["status"] == Status.HUMAN_QUEUE
-    assert signup["route"] == "Competitor data vendor"
+    assert signup["route"] == "Competitor"
     assert credits(signup) == 0
 
 
@@ -161,10 +170,9 @@ async def test_unmatched_gmail_is_asked(services):
     assert credits(signup) <= 1
 
 
-async def test_low_confidence_match_is_asked_not_guessed(services):
+async def test_thin_evidence_is_asked_not_guessed(services):
     signup = await run(services, "dana@quietledger.io")
     assert signup["status"] == Status.AWAITING_INTENT
-    assert "weak" in signup["route"]
 
 
 async def test_redacted_person_stops_everything(services):

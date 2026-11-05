@@ -7,7 +7,7 @@ from typing import Any
 
 from app.crustdata.client import BudgetExceeded, CrustdataClient, CrustdataError, RunContext
 from app.models import Company, EvidenceTable, Person
-from app.pipeline.identify import dig
+from app.models import dig
 
 ENRICH_FIELDS = ["basic_info", "headcount", "funding", "hiring", "taxonomy"]
 JOB_FIELDS = [
@@ -99,12 +99,22 @@ def _job(listing: dict[str, Any]) -> dict[str, str]:
 def build_evidence(person: Person, company: Company) -> EvidenceTable:
     table = EvidenceTable()
     updated = person.updated_at[:10]
-    # A citation must name the call that really returned the fact.
-    source = "person/search" if person.match_method == "name_and_domain" else "person/identify"
+    # A citation names the call that returned the fact, and how sure we are it's this person.
+    source = "person/enrich" if person.enriched else "person/search"
+    if person.match_note:
+        source = f"{source}, {person.match_note}"
     table.add(source, "basic_profile.current_title", person.title, updated)
     table.add(source, "basic_profile.headline", person.headline, updated)
     table.add(source, "basic_profile.normalized_title.department", person.department, updated)
     table.add(source, "basic_profile.location", ", ".join(x for x in (person.city, person.country) if x), updated)
+    table.add(source, "basic_profile.summary", person.summary, updated)
+    for role in person.past_roles:
+        table.add(source, "experience.employment_details.past", role, updated)
+    for school in person.education:
+        table.add(source, "education.schools", school, updated)
+    table.add(source, "skills.professional_network_skills", ", ".join(person.skills), updated)
+    for item in person.extra_evidence:
+        table.add(item.get("source", "agent"), item.get("field", ""), item.get("value"), item.get("date", ""))
 
     today = dt.date.today().isoformat()
     if company.matched:

@@ -58,7 +58,7 @@ async def test_a_recording_miss_fails_fast_and_lands_safely(tmp_path):
     await process_signup(player, signup["id"])
     result = db.get_signup(signup["id"])
     assert result["status"] == "awaiting_intent"
-    identify_calls = [c for c in db.list_calls(signup["id"]) if c["endpoint"] == "/person/identify"]
+    identify_calls = [c for c in db.list_calls(signup["id"]) if c["endpoint"] == "/company/identify"]
     assert len(identify_calls) == 1, "a missing recording must not be retried"
     await player.client.close()
     db.close()

@@ -22,6 +22,9 @@ class Settings(BaseSettings):
     # Claude
     anthropic_api_key: str = ""
     anthropic_workspace_id: str = ""
+    vendor_persona: str = "crustdata"
+    profile_builder: str = "basic"  # basic | react
+    profile_timeout_s: float = 25.0
     llm_model: str = "claude-opus-5-5"
     llm_timeout_s: float = 10.0
 

@@ -29,9 +29,10 @@ from app.services import Services, build_services
 BASE = Path(__file__).resolve().parent
 templates = Jinja2Templates(directory=BASE / "templates")
 
-SIM_DEMO = ["priya@hirefast.in", "rohan.codes@gmail.com", "priya.sharma.dev@gmail.com"]
+SIM_DEMO = ["priya@hirefast.in|Priya Sharma", "rohan.codes@gmail.com|Rohan Kulkarni", "priya.sharma.dev@gmail.com|Priya Sharma"]
 SIM_MATRIX = [
-    "priya@hirefast.in", "priya.sharma.dev@gmail.com", "rohan.codes@gmail.com", "prof.rao@iitk.ac.in",
+    "priya@hirefast.in|Priya Sharma", "priya.sharma.dev@gmail.com|Priya Sharma", "rohan.codes@gmail.com|Rohan Kulkarni",
+    "prof.rao@iitk.ac.in",
     "jane@crustdata.com", "throwaway@mailinator.com", "not-an-email", "founder@brand-new-startup.xyz",
 ]
 STAGGER_S = 0.4
@@ -71,6 +72,8 @@ Protected = Depends(require_demo)
 
 class SignupIn(BaseModel):
     email: str
+    name: str = ""
+    persona: str = ""
 
 
 class FaultIn(BaseModel):
@@ -98,9 +101,10 @@ def mode_info(s: Services) -> dict[str, Any]:
     }
 
 
-def csv_list(value: str, fallback: list[str]) -> list[str]:
-    items = [v.strip() for v in value.split(",") if v.strip()]
-    return items or fallback
+def demo_list(value: str, fallback: list[str]) -> list[tuple[str, str]]:
+    """Comma-separated `email|Full Name` entries."""
+    items = [v.strip() for v in value.split(",") if v.strip()] or fallback
+    return [(item.partition("|")[0].strip(), item.partition("|")[2].strip()) for item in items]
 
 
 async def _start_later(s: Services, signup_id: str, delay: float) -> None:
@@ -108,10 +112,10 @@ async def _start_later(s: Services, signup_id: str, delay: float) -> None:
     await run.process_signup(s, signup_id)
 
 
-def start_signups(s: Services, emails: list[str]) -> list[str]:
+def start_signups(s: Services, signups: list[tuple[str, str]], persona: str = "") -> list[str]:
     ids = []
-    for index, email in enumerate(emails):
-        signup = db.create_signup(email)
+    for index, (email, name) in enumerate(signups):
+        signup = db.create_signup(email, name=name, persona_id=persona if persona in s.personas else "")
         events.publish("signup", run.summary(signup))
         # Staggered so the same person's two emails land in a readable order.
         s.spawn(_start_later(s, signup["id"], index * STAGGER_S))
@@ -167,19 +171,19 @@ async def signup_email(signup_id: str) -> HTMLResponse:
 
 @app.post("/api/signups", dependencies=[Protected])
 async def create_signup(payload: SignupIn, request: Request) -> dict[str, Any]:
-    return {"ids": start_signups(services(request), [payload.email])}
+    return {"ids": start_signups(services(request), [(payload.email, payload.name)], payload.persona)}
 
 
 @app.post("/api/demo/{name}", dependencies=[Protected])
 async def run_demo(name: str, request: Request) -> dict[str, Any]:
     s = services(request)
     if name == "three":
-        emails = csv_list(s.settings.demo_signups, SIM_DEMO)
+        signups = demo_list(s.settings.demo_signups, SIM_DEMO)
     elif name == "matrix":
-        emails = csv_list(s.settings.matrix_signups, SIM_MATRIX)
+        signups = demo_list(s.settings.matrix_signups, SIM_MATRIX)
     else:
         raise HTTPException(404, "Unknown demo")
-    return {"ids": start_signups(s, emails)}
+    return {"ids": start_signups(s, signups)}
 
 
 @app.post("/api/reset", dependencies=[Protected])
@@ -302,14 +306,18 @@ async def intent_page(token: str, request: Request, choice: str = "", running: i
         return not_found_page(request, "This link has expired.")
     if running:
         status = Status(signup["status"])
-        finished = status in (Status.DELIVERED, Status.ACTIVATED, Status.AWAITING_INTENT, Status.FAILED_SAFE)
+        finished = status in (
+            Status.DELIVERED, Status.ACTIVATED, Status.AWAITING_INTENT, Status.FAILED_SAFE, Status.NURTURE,
+        )
         if finished and signup.get("sandbox_token"):
             return RedirectResponse(f"/sandbox/{signup['sandbox_token']}", status_code=303)
+        if status in (Status.DELIVERED, Status.NURTURE):
+            return templates.TemplateResponse(request, "message.html", {"message": "Done. Check your email."})
         if finished and signup.get("intent_runs"):
             return templates.TemplateResponse(request, "message.html", {
                 "message": "We couldn't find enough results for that yet. Our team will take a look.",
             })
-    labels = {key: label for key, (_, label) in run.INTENT_LABELS.items()}
+    labels = run.persona_of(services(request), signup).buttons()
     return templates.TemplateResponse(request, "intent.html", {
         "token": token, "labels": labels, "choice": choice if choice in labels else "", "running": bool(running),
         "exhausted": int(signup.get("intent_runs", 0)) >= run.MAX_INTENT_RUNS,
@@ -322,9 +330,9 @@ async def intent_submit(token: str, request: Request) -> RedirectResponse:
     if signup is None:
         raise HTTPException(404, "Unknown link")
     choice = parse_qs((await request.body()).decode()).get("choice", [""])[0]
-    if choice not in run.INTENT_LABELS:
-        raise HTTPException(400, "Unknown choice")
     s = services(request)
+    if choice not in run.persona_of(s, signup).buttons():
+        raise HTTPException(400, "Unknown choice")
     if int(signup.get("intent_runs", 0)) < run.MAX_INTENT_RUNS:
         run.set_state(signup["id"], Status.QUERYING, sandbox_token="")
         s.spawn(run.process_intent(s, signup["id"], choice))

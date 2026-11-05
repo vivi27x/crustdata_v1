@@ -12,16 +12,16 @@ from email_validator import EmailNotValidError, validate_email
 
 from app import db
 from app.models import Status
+from app.personas import VendorPersona
 
 DATA = Path(__file__).resolve().parent.parent / "data"
-INTERNAL_DOMAINS = {"crustdata.com", "crustdata.co"}
 ACADEMIC = re.compile(r"(\.edu|\.edu\.[a-z]{2}|\.ac\.[a-z]{2})$")
 
 
 @dataclass
 class Email:
     raw: str
-    lookup: str  # Alias removed. Sent to identify, so Gmail dots must stay.
+    lookup: str  # Alias removed. This is the address we send to, so Gmail dots stay.
     dedupe_key: str  # Also has Gmail dots removed, so variants of one inbox collapse.
     local: str
     domain: str
@@ -49,11 +49,6 @@ def disposable_domains() -> frozenset[str]:
 @lru_cache
 def freemail_domains() -> frozenset[str]:
     return _load("freemail_domains.txt")
-
-
-@lru_cache
-def competitor_domains() -> frozenset[str]:
-    return _load("competitor_domains.txt")
 
 
 def domain_in(domain: str, domains: frozenset[str] | set[str]) -> bool:
@@ -99,9 +94,9 @@ def normalise(raw: str) -> Email | None:
     )
 
 
-def free_gates(email: Email, signup_id: str) -> GateResult | None:
+def free_gates(email: Email, signup_id: str, persona: VendorPersona) -> GateResult | None:
     """The first gate that stops this signup, or None to carry on."""
-    holder = db.claim_identity(f"email:{email.dedupe_key}", signup_id)
+    holder = db.claim_identity(f"{persona.id}:email:{email.dedupe_key}", signup_id)
     if holder != signup_id:
         return GateResult(
             Status.HUMAN_QUEUE,
@@ -116,12 +111,12 @@ def free_gates(email: Email, signup_id: str) -> GateResult | None:
             f"{email.domain} is on the disposable-domain list. No credits spent.",
             human=True,
         )
-    if domain_in(email.domain, INTERNAL_DOMAINS):
-        return GateResult(Status.INTERNAL, "Crustdata team member", f"{email.domain} is an internal domain.")
-    if domain_in(email.domain, competitor_domains()):
+    if domain_in(email.domain, set(persona.own_domains)):
+        return GateResult(Status.INTERNAL, f"{persona.name} team member", f"{email.domain} is an internal domain.")
+    if domain_in(email.domain, set(persona.competitor_domains)):
         return GateResult(
             Status.HUMAN_QUEUE,
-            "Competitor data vendor",
+            "Competitor",
             f"{email.domain} is on the competitor list. No free proof of concept.",
             human=True,
         )

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from collections.abc import Callable
 from typing import Any
 
-from app.pipeline.identify import dig
+from app.models import dig
 
 TITLE = "experience.employment_details.current.title"
 SENIORITY = "experience.employment_details.current.seniority_level"

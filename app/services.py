@@ -11,6 +11,7 @@ from app.crustdata.client import CrustdataClient
 from app.delivery.mail import Mailer
 from app.delivery.slack import SlackNotifier
 from app.llm import LLM
+from app.personas import VendorPersona, load_personas
 
 
 @dataclass
@@ -20,6 +21,7 @@ class Services:
     llm: LLM
     mailer: Mailer
     slack: SlackNotifier
+    personas: dict[str, VendorPersona] = field(default_factory=dict)
     tasks: set[asyncio.Task] = field(default_factory=set)
     pill_locks: dict[str, asyncio.Lock] = field(default_factory=dict)
 
@@ -35,10 +37,14 @@ class Services:
 
 
 def build_services(settings: Settings) -> Services:
+    personas = load_personas()
+    if settings.vendor_persona not in personas:
+        raise ValueError(f"VENDOR_PERSONA {settings.vendor_persona!r} is not one of {sorted(personas)}")
     return Services(
         settings=settings,
         client=CrustdataClient(settings),
         llm=LLM(settings),
         mailer=Mailer(settings),
         slack=SlackNotifier(settings),
+        personas=personas,
     )

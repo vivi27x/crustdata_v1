@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import datetime as dt
+import importlib
 import logging
 import secrets
 import time
@@ -21,9 +22,11 @@ from app.models import (
     QueryOutcome,
     Reason,
     Status,
+    dig,
 )
 from app.pipeline import classify as classify_module
-from app.pipeline import deliver, gates, identify, query, route
+from app.personas import Segment, VendorPersona
+from app.pipeline import deliver, gates, profiles, query, route
 from app.pipeline.classify import default_slots, is_researcher, is_student
 from app.pipeline.context import add_context, build_evidence
 from app.playbooks.defaults import FALLBACK_COUNTRY
@@ -31,13 +34,25 @@ from app.services import Services
 
 log = logging.getLogger("crustflow")
 
-INTENT_LABELS = {
-    "recruiting": (Playbook.RECRUITING, "Recruiting"),
-    "gtm": (Playbook.GTM, "Sales & GTM"),
-    "investor": (Playbook.INVESTOR, "Investing"),
-}
 MAX_INTENT_RUNS = 2
 FALLBACK_INDUSTRY = "Software Development"
+
+
+def persona_of(s: Services, signup: dict[str, Any]) -> VendorPersona:
+    return s.personas.get(signup.get("persona_id") or "") or s.personas[s.settings.vendor_persona]
+
+
+async def _build(s: Services, ctx: RunContext, step: str, *args: Any) -> Any:
+    """Runs one profile step. The ReAct loop gets first go, and any failure uses the basic builder."""
+    if s.settings.profile_builder == "react":
+        try:
+            builder = importlib.import_module("app.pipeline.react_profiles")
+            async with asyncio.timeout(s.settings.profile_timeout_s):
+                return await getattr(builder, step)(s.client, ctx, *args)
+        except Exception as exc:  # noqa: BLE001 - a loop failure must not cost the signup their email.
+            why = f"ReAct {step} failed ({type(exc).__name__}), so the basic builder took over"
+            events.publish("call", db.log_call(signup_id=ctx.signup_id, kind="agent", endpoint="profile", note=why))
+    return await getattr(profiles, step)(s.client, ctx, *args)
 
 
 def summary(signup: dict[str, Any]) -> dict[str, Any]:
@@ -92,8 +107,9 @@ def intent_token_for(signup_id: str) -> str:
 
 
 async def ask_intent(s: Services, signup_id: str, to: str, why: str, *, status: Status = Status.AWAITING_INTENT) -> None:
-    """Below the confidence bar we ask. Three buttons cost nothing and never send an empty result."""
-    subject, html = deliver.render_intent(s.settings, intent_token_for(signup_id))
+    """Below the confidence bar we ask. Buttons cost nothing and never send an empty result."""
+    persona = persona_of(s, db.get_signup(signup_id) or {})
+    subject, html = deliver.render_intent(s.settings, intent_token_for(signup_id), persona)
     await send_email(s, signup_id, to, subject, html)
     set_state(signup_id, status, playbook=Playbook.UNKNOWN.value, route=why)
 
@@ -207,32 +223,20 @@ async def run_signup(s: Services, signup_id: str) -> None:
         return
     set_state(signup_id, email_norm=email.dedupe_key, domain=email.domain, lookup_email=email.lookup)
 
-    gate = gates.free_gates(email, signup_id)
+    persona = persona_of(s, signup)
+    gate = gates.free_gates(email, signup_id, persona)
     if gate is not None:
         await finish_gate(s, signup_id, email, gate)
         return
 
     ctx = RunContext(signup_id, Ledger(cap=settings.budget_initial))
     set_state(signup_id, Status.IDENTIFYING)
-    if gates.is_freemail(email.domain):
-        person, company = await identify.resolve_person(s.client, ctx, email), Company()
-    else:
-        person, company = await asyncio.gather(
-            identify.resolve_person(s.client, ctx, email),
-            identify.resolve_company(s.client, ctx, email.domain),
-        )
+    person, company = await _build(s, ctx, "find", email, signup.get("name", ""), persona)
     store_identity(signup_id, person, company)
 
-    # Gates that need identify's answer, before anything else paid.
-    if person.status == "redacted":
-        set_state(
-            signup_id, Status.WITHDRAWN, route="Data removal on file, so we stopped",
-            route_detail="This person asked for their data to be removed. Nothing further was processed.",
-            sales_alert="suppressed",
-        )
-        return
+    # Gates that need to know who this is, before anything expensive.
     if person.person_id is not None:
-        holder = identify.remember_person(signup_id, person.person_id)
+        holder = profiles.remember_person(signup_id, person.person_id, persona)
         if holder != signup_id:
             first = db.get_signup(holder) or {}
             to_human(
@@ -243,7 +247,7 @@ async def run_signup(s: Services, signup_id: str) -> None:
             )
             return
 
-    if person.matched and is_student(person):
+    if person.matched and persona.has("student") and is_student(person):
         await nurture_student(s, signup_id, email.lookup)
         return
 
@@ -256,14 +260,19 @@ async def run_signup(s: Services, signup_id: str) -> None:
         return
 
     ctx.ledger.raise_cap(settings.budget_standard)
-    forced = Playbook.ACADEMIC if academic_domain and person.matched and is_researcher(person) else None
+    is_faculty = persona.has("academic") and academic_domain and person.matched and is_researcher(person)
+    forced = Playbook.ACADEMIC if is_faculty else None
     if forced is None:
-        if person.matched and not company.matched:
-            company = await identify.resolve_employer(s.client, ctx, person)
-        if company.matched:
-            set_state(signup_id, Status.RESEARCHING)
-            await add_context(s.client, ctx, company)
+        set_state(signup_id, Status.RESEARCHING)
+        await _build(s, ctx, "deepen", person, company, persona)
         store_identity(signup_id, person, company)
+        if person.status == "redacted":
+            set_state(
+                signup_id, Status.WITHDRAWN, route="Data removal on file, so we stopped",
+                route_detail="This person asked for their data to be removed. Nothing further was processed.",
+                sales_alert="suppressed",
+            )
+            return
 
     set_state(signup_id, Status.CLASSIFYING)
     table = build_evidence(person, company)
@@ -319,21 +328,22 @@ async def process_signup(s: Services, signup_id: str) -> None:
 # ---- The second chance: an intent button or a "wrong guess?" click ----
 
 
-def intent_decision(signup: dict[str, Any], choice: str) -> tuple[Decision, Person, Company]:
-    playbook, label = INTENT_LABELS[choice]
+def intent_decision(signup: dict[str, Any], segment: Segment) -> tuple[Decision, Person, Company]:
     person = Person(**signup["person"]) if signup.get("person") else Person()
     company = Company(**signup["company"]) if signup.get("company") else Company()
     slots = default_slots(person, company)
     slots.target_country = slots.target_country or FALLBACK_COUNTRY
     slots.icp_industry = slots.icp_industry or FALLBACK_INDUSTRY
     today = dt.date.today().isoformat()
+    label = segment.label
     reason = Reason(f"You told us you're working on {label}.", [Evidence("E0", "signup", "intent button", label, today)])
-    return Decision(playbook, 1.0, [reason], slots, "intent"), person, company
+    return Decision(segment.playbook, 1.0, [reason], slots, "intent"), person, company
 
 
 async def run_intent(s: Services, signup_id: str, choice: str) -> None:
     signup = db.get_signup(signup_id)
-    if signup is None or choice not in INTENT_LABELS:
+    segment = persona_of(s, signup).segment(choice) if signup else None
+    if signup is None or segment is None:
         return
     to = signup.get("lookup_email")
     if not to:
@@ -342,7 +352,10 @@ async def run_intent(s: Services, signup_id: str, choice: str) -> None:
     if runs >= MAX_INTENT_RUNS:
         return
     db.update_signup(signup_id, intent_runs=runs + 1, intent_choice=choice)
-    decision, person, company = intent_decision(signup, choice)
+    if segment.playbook is Playbook.STUDENT:  # They told us, so no credits and no sales alert.
+        await nurture_student(s, signup_id, to)
+        return
+    decision, person, company = intent_decision(signup, segment)
     store_decision(signup_id, decision, [e for r in decision.reasons for e in r.evidence])
     ledger = Ledger(cap=s.settings.budget_standard, spent=db.credits_for(signup_id))
     await query_and_deliver(s, RunContext(signup_id, ledger), signup_id, to, person, company, decision)
@@ -385,7 +398,7 @@ async def run_pill(s: Services, signup: dict[str, Any], pill: dict[str, Any]) ->
             "columns": list(deliver.COLUMNS[kind]),
             "rows": deliver.table_rows(kind, rows),
             "count": len(rows),
-            "total": identify.dig(response.data, "total_count"),
+            "total": dig(response.data, "total_count"),
             "credits": response.credits,
             "latency_ms": int((time.perf_counter() - started) * 1000),
             "request": {"endpoint": pill["endpoint"], "body": pill["body"]},

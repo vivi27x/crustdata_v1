@@ -114,9 +114,17 @@ IDENTITIES: dict[str, tuple] = {
     "dana@quietledger.io": (9004, 0.62, "Dana Okoye", "Builder", "Builder", "", "London", "United Kingdom", "Quiet Ledger"),
     "prof.rao@iitk.ac.in": (9005, 1.0, "S. Rao", "Professor of Computer Science, natural language processing", "Professor", "Computer Science", "Kanpur", "India", "IIT Kanpur"),
     "rohan.verma@iitk.ac.in": (9006, 1.0, "Rohan Verma", "B.Tech student at IIT Kanpur", "Student", "", "Kanpur", "India", "IIT Kanpur"),
+    # The address and the profile disagree, which real people do all the time.
+    "noor_khan@hirefast.in": (9010, 1.0, "Noor Ahmed", "Engineering Manager at HireFast", "Engineering Manager", "Engineering", "Bengaluru", "India", "HireFast"),
+    # Two people who share a first name at one company, and two who share a full name.
+    "sam.iyer@hirefast.in": (9011, 1.0, "Sam Iyer", "Backend Engineer at HireFast", "Backend Engineer", "Engineering", "Bengaluru", "India", "HireFast"),
+    "sam.nair@hirefast.in": (9012, 1.0, "Sam Nair", "Sales Lead at HireFast", "Sales Lead", "Sales", "Bengaluru", "India", "HireFast"),
+    "asha.one@gmail.com": (9013, 1.0, "Asha Menon", "Designer", "Designer", "", "Pune", "India", ""),
+    "asha.two@gmail.com": (9014, 1.0, "Asha Menon", "Teacher", "Teacher", "", "Delhi", "India", ""),
+    "private.person@gmail.com": (9008, 1.0, "Private Person", "Engineer", "Engineer", "", "Pune", "India", ""),
     "rohan.codes@gmail.com": (9007, 0.9, "Rohan Kulkarni", "Computer science student, learning APIs", "Student", "", "Pune", "India", ""),
 }
-REDACTED = {"private.person@gmail.com"}
+REDACTED = {9008}
 
 
 def _error(status: int, kind: str, message: str) -> httpx.Response:
@@ -212,6 +220,18 @@ def _company_cost(filter_paths: list[str], fields: list[str]) -> float:
     return 0.03 + sum(premium.get(g, 0) for g in filtered) + sum(premium.get(g, 0) for g in received)
 
 
+def _full_profile(person: dict[str, Any]) -> dict[str, Any]:
+    """What enrich adds on top of a search row. Everything here is invented too."""
+    experience = person["experience"]["employment_details"]
+    return {
+        **person,
+        "experience": {"employment_details": {**experience, "past": [{"title": "Analyst", "name": "Bluepeak Labs"}]}},
+        "education": {"schools": [{"degree": "BS", "field_of_study": "Computer Science", "school": "Invented Institute"}]},
+        "skills": {"professional_network_skills": ["Python", "SQL"]},
+        "updated_at": person["metadata"]["updated_at"],
+    }
+
+
 def _premium_groups(paths: list[str]) -> set[str]:
     return {p.split(".")[0] for p in paths} & {"experience", "education", "skills"}
 
@@ -295,8 +315,11 @@ class SimulatorTransport(httpx.AsyncBaseTransport):
     def __init__(self, latency: bool = True) -> None:
         self.latency = latency
         self.world = World()
+        self.world.people.extend(self._cast())
         self.routes = {
-            "/person/identify": self._person_identify,
+            "/person/identify": lambda _: _error(
+                403, "permission_error", "You do not have permission to access /person/identify."
+            ),
             "/person/enrich": self._person_enrich,
             "/person/search": self._person_search,
             "/person/search/autocomplete": lambda b: self._autocomplete(b, self.world.people),
@@ -342,6 +365,27 @@ class SimulatorTransport(httpx.AsyncBaseTransport):
 
     # ---- person ----
 
+    def _cast(self) -> list[dict[str, Any]]:
+        """The named people, searchable like anyone else. One person can sit behind two emails."""
+        people: dict[int, dict[str, Any]] = {}
+        for email, identity in IDENTITIES.items():
+            pid, title, employer = identity[0], identity[4], identity[8]
+            if pid in people:
+                continue
+            domain = email.split("@")[1]
+            if domain == "gmail.com":
+                company = next((c for c in self.world.companies if c["basic_info"]["name"] == employer), None)
+                domain = company["basic_info"]["primary_domain"] if company else ""
+            row = self._person_data(email)
+            row["metadata"] = {"updated_at": row.pop("updated_at")}
+            row["recently_changed_jobs"] = False
+            row["experience"] = {"employment_details": {"current": [{
+                "name": employer, "title": title, "company_name": employer, "company_website_domain": domain,
+                "seniority_level": "Director", "start_date": "2024-02-01",
+            }] if employer else []}}
+            people[pid] = row
+        return list(people.values())
+
     def _person_data(self, email: str) -> dict[str, Any]:
         pid, _, name, headline, title, department, city, country, _ = IDENTITIES[email]
         slug = name.lower().replace(" ", "-").replace(".", "")
@@ -357,42 +401,24 @@ class SimulatorTransport(httpx.AsyncBaseTransport):
             "updated_at": "2026-10-20T09:00:00Z",
         }
 
-    def _person_identify(self, body: dict[str, Any]) -> httpx.Response:
-        if "business_emails" in body or "emails" not in body:
-            return _error(400, "invalid_request", "Send exactly one identifier key: emails")
-        rows, credits = [], 0.0
-        for email in body["emails"]:
-            key = email.lower()
-            if key in REDACTED:
-                rows.append({"matched_on": email, "match_type": "email", "match_status": "redacted", "matches": []})
-            elif key in IDENTITIES:
-                credits += 1
-                rows.append({
-                    "matched_on": email, "match_type": "email", "match_status": "matched",
-                    "matches": [{"confidence_score": IDENTITIES[key][1], "person_data": self._person_data(key)}],
-                })
-            else:
-                rows.append({"matched_on": email, "match_type": "email", "match_status": "not_found", "matches": []})
-        return self._ok(rows, credits)
-
     def _person_enrich(self, body: dict[str, Any]) -> httpx.Response:
-        rows = []
+        rows, credits = [], 0
         for url in body["professional_network_profile_urls"]:
-            match = None
-            for email, identity in IDENTITIES.items():
-                data = self._person_data(email)
-                if data["social_handles"]["professional_network_identifier"]["profile_url"] == url:
-                    data["experience"] = {"employment_details": {"current": [
-                        {"name": identity[8], "title": identity[4], "start_date": "2024-02-01"}
-                    ] if identity[8] else []}}
-                    match = data
-                    break
+            person = next(
+                (p for p in self.world.people
+                 if p["social_handles"]["professional_network_identifier"]["profile_url"] == url),
+                None,
+            )
+            status = "not_found"
+            if person is not None:
+                status = "redacted" if person["crustdata_person_id"] in REDACTED else "matched"
+            matched = status == "matched"
+            credits += 1 if matched else 0
             rows.append({
-                "matched_on": url, "match_type": "professional_network_profile_url",
-                "match_status": "matched" if match else "not_found",
-                "matches": [{"confidence_score": 1, "person_data": match}] if match else [],
+                "matched_on": url, "match_type": "professional_network_profile_url", "match_status": status,
+                "matches": [{"confidence_score": 1, "person_data": _full_profile(person)}] if matched else [],
             })
-        return self._ok(rows, sum(1 for r in rows if r["matches"]))
+        return self._ok(rows, credits)
 
     def _person_search(self, body: dict[str, Any]) -> httpx.Response:
         filters, fields = body.get("filters"), body.get("fields", [])

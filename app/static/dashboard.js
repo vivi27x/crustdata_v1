@@ -350,8 +350,10 @@ async function start() {
 $("signup-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const input = $("signup-email");
-  const { ids } = await post("/api/signups", { email: input.value });
+  const name = $("signup-name");
+  const { ids } = await post("/api/signups", { email: input.value, name: name.value });
   input.value = "";
+  name.value = "";
   app.selected = ids[0];
   app.tab = "email";
   refreshDetailSoon();

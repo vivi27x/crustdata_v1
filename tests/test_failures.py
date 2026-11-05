@@ -65,26 +65,16 @@ async def test_job_search_failure_degrades(services):
     assert signup["result_rows"]
 
 
-async def test_identify_disabled_falls_back_and_work_email_is_still_served(services):
-    services.client.faults.add("/person/identify", 403, times=1)
+async def test_a_failed_person_search_still_serves_the_company(services):
+    services.client.faults.add("/person/search", 500, times=4)
     signup = await run(services, "priya@hirefast.in")
     assert signup["status"] in (Status.DELIVERED, Status.AWAITING_INTENT)
-    assert statuses(signup, "/person/identify") == [403], "403 must not be retried"
-
-
-async def test_a_person_found_by_the_fallback_is_not_cited_to_identify(services):
-    """Identify refused, so a citation naming it would claim a source that returned nothing."""
-    services.client.faults.add("/person/identify", 403, times=1)
-    signup = await run(services, "priya.sharma@hirefast.in")
-    citations = [c for reason in signup["decision"]["reasons"] for c in reason["citations"]]
-    assert citations
-    assert not any("person/identify" in str(c) for c in citations)
 
 
 async def test_out_of_credits_is_never_retried(services):
     services.client.faults.add("/person/search", 402, times=5)
     signup = await run(services, "priya@hirefast.in")
-    assert statuses(signup, "/person/search") == [402]
+    assert statuses(signup, "/person/search") == [402, 402], "one try for each step, never a retry"
     assert signup["status"] == Status.AWAITING_INTENT
 
 

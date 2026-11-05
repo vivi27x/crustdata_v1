@@ -1,0 +1,65 @@
+{
+  "id": "crustdata",
+  "name": "Crustdata",
+  "one_liner": "People and company data for AI agents, through an API.",
+  "product": "An indexed, constantly refreshed graph of people, companies, job postings and web data, used through an API or MCP server. Customers search and enrich records to power recruiting tools, sales tools and AI agents. New accounts get free credits and a self-serve API key.",
+  "not_a_fit": "People with no use for people or company data, and data vendors who compete with Crustdata.",
+  "own_domains": [
+    "crustdata.com",
+    "crustdata.co"
+  ],
+  "competitor_domains": [
+    "apollo.io",
+    "brightdata.com",
+    "clearbit.com",
+    "cognism.com",
+    "coresignal.com",
+    "hunter.io",
+    "lusha.com",
+    "peopledatalabs.com",
+    "pitchbook.com",
+    "rocketreach.co",
+    "seamless.ai",
+    "zoominfo.com"
+  ],
+  "segments": [
+    {
+      "id": "recruiting",
+      "label": "Recruiting",
+      "look_for": "They hire or source people: talent, recruiting, HR or staffing roles, a recruiting product, or many open roles to fill.",
+      "first_value": "Real candidates for a role they have open, with the code that found them.",
+      "playbook": "recruiting",
+      "sales_alert": true
+    },
+    {
+      "id": "gtm",
+      "label": "Sales & GTM",
+      "look_for": "They sell, or build tools for people who sell: founders of B2B companies, sales, RevOps, growth, or AI SDR builders.",
+      "first_value": "Real buyers at companies that fit their market, with the code that found them.",
+      "playbook": "gtm",
+      "sales_alert": true
+    },
+    {
+      "id": "investor",
+      "label": "Investing",
+      "look_for": "They invest: venture capital, private equity, or a scout at a fund.",
+      "first_value": "Founders at fast-growing companies, with the code that found them.",
+      "playbook": "investor"
+    },
+    {
+      "id": "academic",
+      "label": "Academic research",
+      "look_for": "Faculty or researchers at a university or research lab.",
+      "first_value": "Papers in their field, with the code that found them.",
+      "playbook": "academic",
+      "button": false
+    },
+    {
+      "id": "student",
+      "label": "Learning or a class project",
+      "look_for": "Students and class projects.",
+      "first_value": "A guide to the free endpoints.",
+      "playbook": "student"
+    }
+  ]
+}

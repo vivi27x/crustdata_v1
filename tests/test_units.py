@@ -9,7 +9,7 @@ from app.delivery.estimate import estimate_credits
 from app.models import Company, EvidenceTable, Person, Playbook
 from app.pipeline import gates
 from app.pipeline.classify import is_researcher, is_student, research_field_from
-from app.pipeline.identify import dig
+from app.models import dig
 from app.pipeline.query import looks_like
 from app.pipeline.route import freshest_signal
 from app.playbooks import base, recruiting

@@ -9,6 +9,22 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict
 
 
+def dig(obj: Any, *path: str | int, default: Any = None) -> Any:
+    """Walks nested data. Unexpected shapes give the default instead of raising."""
+    for key in path:
+        if isinstance(key, int):
+            if not isinstance(obj, list) or len(obj) <= key:
+                return default
+            obj = obj[key]
+        else:
+            if isinstance(obj, list):  # `current` is an object in some responses, a list in others.
+                obj = obj[0] if obj else None
+            if not isinstance(obj, dict) or key not in obj:
+                return default
+            obj = obj[key]
+    return default if obj is None else obj
+
+
 class Status(StrEnum):
     RECEIVED = "received"
     GATING = "gating"
@@ -35,7 +51,8 @@ class Playbook(StrEnum):
     ACADEMIC = "academic"
     STUDENT = "student"
     UNKNOWN = "unknown"
-    INVESTOR = "investor"  # Only reachable from the "Investing" intent button.
+    INVESTOR = "investor"
+    MESSAGE = "message"  # No search to run: the vendor isn't selling data.
 
 
 @dataclass
@@ -101,7 +118,16 @@ class Person:
     country: str = ""
     profile_url: str = ""
     updated_at: str = ""
-    match_method: str = "email"
+    match_method: str = ""  # name_and_company or name_only.
+    match_note: str = ""  # How sure we are, in words. Shown with citations.
+    enriched: bool = False
+    summary: str = ""
+    employer: str = ""
+    employer_domain: str = ""
+    past_roles: list[str] = field(default_factory=list)
+    education: list[str] = field(default_factory=list)
+    skills: list[str] = field(default_factory=list)
+    extra_evidence: list[dict[str, str]] = field(default_factory=list)  # {source, field, value, date}
 
     @property
     def matched(self) -> bool:

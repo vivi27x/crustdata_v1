@@ -9,6 +9,7 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from app.config import Settings
 from app.delivery import snippets
+from app.personas import VendorPersona
 from app.models import Decision, Playbook, QueryOutcome
 
 TEMPLATES = Path(__file__).resolve().parent.parent / "templates"
@@ -91,15 +92,12 @@ def render_results(
     return subject, html
 
 
-def render_intent(settings: Settings, intent_token: str) -> tuple[str, str]:
-    subject = "What are you building with Crustdata?"
+def render_intent(settings: Settings, intent_token: str, persona: VendorPersona) -> tuple[str, str]:
+    subject = f"What are you building with {persona.name}?"
     base = f"{settings.app_base_url}/intent/{intent_token}"
     html = env.get_template("email/intent.html").render(
-        options=[
-            ("Recruiting", f"{base}?choice=recruiting"),
-            ("Sales & GTM", f"{base}?choice=gtm"),
-            ("Investing", f"{base}?choice=investor"),
-        ]
+        vendor=persona.name,
+        options=[(label, f"{base}?choice={key}") for key, label in persona.buttons().items()],
     )
     return subject, html
 

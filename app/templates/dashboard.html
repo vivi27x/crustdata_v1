@@ -5,7 +5,8 @@
 <header class="topbar">
   <div class="wordmark">CrustFlow <span>the solutions engineer for every signup</span></div>
   <form id="signup-form" class="signup-form">
-    <input id="signup-email" type="text" placeholder="Type any signup email" autocomplete="off" aria-label="Signup email">
+    <input id="signup-name" type="text" placeholder="Full name" autocomplete="off" aria-label="Signup name">
+    <input id="signup-email" type="text" placeholder="Work email" autocomplete="off" aria-label="Signup email">
     <button class="primary">Sign up</button>
   </form>
   <div class="actions">
@@ -25,7 +26,7 @@
     <div class="drill-buttons">
       <button data-target="/person/search" data-status="429" data-times="2">429 on search</button>
       <button data-target="/person/search" data-status="500" data-times="4">500 on search</button>
-      <button data-target="/person/identify" data-status="403">Identify disabled</button>
+      <button data-target="/person/enrich" data-status="500" data-times="4">Person enrich down</button>
       <button data-target="/person/search" data-status="402" data-times="4">Out of credits</button>
       <button data-target="llm">Claude down</button>
       <button data-target="email">Email fails</button>

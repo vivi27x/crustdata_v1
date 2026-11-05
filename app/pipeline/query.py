@@ -16,7 +16,7 @@ from app.crustdata.client import (
     RunContext,
 )
 from app.models import Attempt, Decision, Playbook, QueryOutcome
-from app.pipeline.identify import dig
+from app.models import dig
 from app.playbooks import academic, defaults, gtm, recruiting
 from app.playbooks.base import (
     INDUSTRY, OPTIONAL_FIELDS, Rung, company_cost_per_result, company_rows, person_cost_per_result, person_rows,

@@ -1,16 +1,21 @@
 # CrustFlow
 
-An agent that does a solutions engineer's job for every self-serve signup. From a signup's name and email it works out who the person is, reads the vendor's persona to decide what would help them (citing its evidence), and sends finished work. For Crustdata that's a real first API query, the exact code that produced it and a one-click sandbox for their second call. High-fit accounts go to sales with a credit-based estimate; students, competitors and abusive signups never reach a salesperson.
+A service any company can use to answer its signups. When someone signs up with a name and email, CrustFlow researches them, reads what the company offers, and has Claude write a personal, cited email saying what fits them. Sales only hears about high-fit accounts. Crustdata is the data behind the research. The demo mimics Supabase; Supabase isn't involved.
 
 Built at ContextCon 04 (IIT Kanpur; Crustdata x Y Combinator), theme "Services, Replaced". The service replaced: the solutions engineer who builds a custom proof of concept for each promising account.
 
 ## Where we left off
 - Building v1. `docs/spec.md` is the source of truth for the MVP; `docs/build-log.md` records problems, what worked and what didn't, as they happen. Add to it whenever something fails, surprises us or changes the design.
 - Decided: team of up to 4; FastAPI with Jinja, vanilla JS, SSE and SQLite; Anthropic Python SDK with `claude-opus-5-5` (env `LLM_MODEL`); real Resend email and Slack webhook, always mirrored in the dashboard, with a recipient allowlist; sandbox runs on our key.
-- Crustdata refused `/person/identify`, so signups give a name and we match it (see the pipeline). Vendor personas, Claude's cited opening and direct GTM search work on real data. Also needed: a Slack webhook, a host for one always-on container, and test identities. `CRUSTDATA_MODE=sim` still runs everything without keys.
+- Crustdata refused `/person/identify`, so signups give a name and we match it.
+- The profile agent (`profile_agent/`) and the pipeline are connected: `PROFILE_BUILDER=react` runs it through `app/pipeline/react_profiles.py`.
+- A company is a file in `app/personas/`: its services and who signs up. `VENDOR_PERSONA=supabase` is the demo. Crustdata's persona still runs a real first search, but it isn't the demo.
+- Test on real profiles with `EMAIL_REDIRECT_TO`, so nobody real is emailed.
+- Still needed: a Slack webhook, and a public URL. ngrok fails on the campus network with `ERR_NGROK_8000`.
 
 ## Running it
 - App: `uv run uvicorn app.main:app --port 8000`. With no `.env` it runs on the simulator, so no keys are needed.
+- Demo as Supabase: `PROFILE_BUILDER=react VENDOR_PERSONA=supabase EMAIL_REDIRECT_TO=<test inbox> uv run uvicorn app.main:app --port 8000`.
 - Tests: `uv run pytest`. Test matrix against a running server: `uv run python scripts/run_matrix.py --reset`.
 - Real API check, once a key exists: `uv run python scripts/probe_api.py --yes --email <work email>`.
 
@@ -37,11 +42,11 @@ Built at ContextCon 04 (IIT Kanpur; Crustdata x Y Combinator), theme "Services, 
 5. **The report is the profile**: with `PROFILE_BUILDER=react`, the loop's `user-profile/v1` report (`app/pipeline/profile_doc.py`) fills the person and gives Claude its evidence. Limit 180 s. Reports are cached by email and persona. Any failure falls back to `profiles.deepen`. Company research still runs, because routing needs headcount and open roles as numbers.
 6. **Decide**: Claude reads the persona and the evidence, and picks one of that persona's segments or `unknown`, with cited reasons and a short opening. Under 0.6 confidence it asks. The model never writes free-form API queries.
 7. **Query**, for segments with a playbook: template plus LLM-proposed values, each snapped with autocomplete (free), limit 10, minimal `fields`. Under 10 results, relax. Never send an empty result. GTM searches the buyer's title across the market first. Builders get a sample of real companies to try the API on. Segments without a playbook skip this and get a tailored message.
-8. **Deliver**: email with Claude's opening, cited reasons, a "wrong guess?" link, 10 results (name, title, company, profile link only) and copy-paste curl and Python using the exact filters; plus `/sandbox/{id}` with 2-3 filter pills that fire the second call.
+8. **Deliver**: for a company with services, Claude picks up to three, each with a cited reason, and links come from the company's list, never from Claude (`t7_feature_match.html`). For Crustdata: email with Claude's opening, cited reasons, a "wrong guess?" link, 10 results (name, title, company, profile link only) and copy-paste curl and Python using the exact filters; plus `/sandbox/{id}` with 2-3 filter pills that fire the second call.
 9. **Route**: a segment with `sales_alert` at a big enough company gets a Slack card (who, how they were matched, why with citations, credit estimate where it applies, freshest signal). Otherwise no sales alert.
 10. **Dashboard**: live log of every call (endpoint, latency, `X-Credits-Used`), email preview, sandbox, Slack card, and each signup's status.
 
-The ReAct loop goes in `app/pipeline/react_profiles.py` as one function, `build_report(client, ctx, email, name, persona)`, returning the report text. See the docstring in `profiles.py` for the rules. Try a report without the loop: `uv run python scripts/try_report.py <file>`. Reports hold real people's data, so never commit them.
+`app/pipeline/react_profiles.py` connects the agent: one run at a time, because the account balance is the only true count of what it spends, and its per-script figures miss most of it. The agent can't confirm identity, so `profile_doc.identity` decides from what we can check. Try a saved report without running the agent: `uv run python scripts/try_report.py <file>`. Reports hold real people's data, so never commit them.
 
 Claude sees a report's work facts only. Namesakes and identity proof stay in the dashboard, GitHub trails stay out of emails, and contact details are masked, because email citations print the cited fact.
 

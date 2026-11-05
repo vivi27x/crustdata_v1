@@ -1,8 +1,10 @@
 # CrustFlow
 
-An agent that does a solutions engineer's first job for every self-serve signup.
+A service that answers every signup to a company with a personal, researched email, the kind a good solutions engineer would write.
 
-A signup gives their name and email. CrustFlow works out who they are, reads a description of the vendor to decide what would help them, and sends finished work: for Crustdata, a real first search with the exact code behind it, plus a one-click second call. High-fit accounts go to sales with their reasons cited. Students, competitors and repeat signups never reach a salesperson.
+A person signs up with a name and email. CrustFlow researches them, reads what the company offers, and has Claude write an email saying which parts of the product fit their work, and why. Every claim cites its source. High-fit accounts go to sales. Repeats and competitors never reach a person.
+
+Crustdata is the data behind the research. The demo mimics Supabase, which isn't involved: every email says so.
 
 Built at ContextCon 04 (Crustdata x Y Combinator), theme "Services, Replaced", closest to Revenue: "Answer and route every inbound lead within a minute, without inventing a claim."
 
@@ -39,7 +41,7 @@ Measured on 6 Nov 2026 against the live Crustdata API and Claude, with sending t
 | Staff engineer at a vector database startup, with a profile report | Builder, 0.85 on 9 of 9 runs | 10 real companies to try the API on | 12.85 | 8-11 s, plus about 3 minutes for the report |
 | Automation software company, role address only | Unknown, 0.30 | Asked with buttons | 2.15 | 6.3 s |
 
-The same signup gets a different result per vendor. Run as WisprFlow, an engineer gets a suggestion to dictate prompts to their coding tools, and no search runs.
+The same signup gets a different result per company. Run as Supabase, no search runs, and they get the services that fit their work.
 
 ## Run it in one minute
 
@@ -63,7 +65,7 @@ Open http://localhost:8000 and press **Run 3 signups**, or use the form:
 | Asha Menon | `someone@gmail.com` | Two people share the name, so it asks |
 | | `jane@crustdata.com`, `sam@zoominfo.com`, `x@mailinator.com`, `not-an-email` | Internal, competitor, disposable and malformed gates |
 
-Pick **WisprFlow** in the dropdown to see the same flow for a vendor with no data to search. **Failure drills** in the top right force a 429, a 500, a Claude outage or a failed send, so you can watch each one recover in the call log.
+Pick **Supabase** in the dropdown to see the personal email. **Failure drills** in the top right force a 429, a 500, a Claude outage or a failed send, so you can watch each one recover in the call log.
 
 ## How it's built
 
@@ -107,8 +109,10 @@ flowchart TD
 - **Claude never writes a query.** It returns a segment from a fixed list and short values that are snapped to canonical ones, so an instruction hidden in someone's headline can't change a search.
 - **Spend is capped before each call.** Budgets start at 1 credit and rise to 8 only once someone is worth serving. If a retry would pass the cap, the limit shrinks to fit.
 - **The emailed code reproduces the emailed rows.** Results are never merged across retries.
-- **A vendor is a file.** Copy `app/personas/whisprflow.json` to add one: what it sells, who it's for and what to look for. Segments with a Crustdata playbook run a search, and the rest get a tailored message.
-- **The report is the contract.** The ReAct loop returns a `user-profile/v1` report (`app/pipeline/profile_doc.py`), which a person can read and check. Set `PROFILE_BUILDER=react` to use it, and any failure falls back to the basic builder. `scripts/try_report.py <file>` runs a report through the real pipeline with sending off.
+- **A company is a file.** Copy `app/personas/supabase.json` to add one: its services, who signs up and what to look for. Segments with a Crustdata playbook run a search, and the rest get the personal email.
+- **The report is the contract.** The profile agent writes a `user-profile/v1` report (`app/pipeline/profile_doc.py`), which a person can read and check. Set `PROFILE_BUILDER=react` to use it, and any failure falls back to the basic builder. `scripts/try_report.py <file>` runs a report through the real pipeline with sending off.
+- **Claude picks, the company supplies.** Services and links come from the company's file, so Claude can't invent a feature or a URL. A pick without real evidence is dropped.
+- **We check identity ourselves.** The agent can settle on a namesake, so we compare what it found with the email's domain and our own search before trusting it.
 - **Research isn't quoted back at people.** Claude never sees ruled-out namesakes or identity proof, GitHub trails stay out of emails, and contact details are masked.
 
 ## Approaches we tried
@@ -159,11 +163,12 @@ The probe checks our assumptions against the real API and prints the table for `
 |---|---|
 | `CRUSTDATA_MODE` | `sim`, `live`, `record` or `replay` |
 | `CRUSTDATA_API_KEY` | Your Crustdata key |
-| `VENDOR_PERSONA` | The vendor to run as: a file in `app/personas/` |
-| `PROFILE_BUILDER` | `basic`, or `react` to use reports from `build_report` in `app/pipeline/react_profiles.py` |
+| `VENDOR_PERSONA` | The company to run as: a file in `app/personas/` |
+| `PROFILE_BUILDER` | `basic`, or `react` to run the profile agent |
 | `ANTHROPIC_API_KEY`, `LLM_MODEL` | Claude. Without a key, the rules classifier runs |
 | `ANTHROPIC_WORKSPACE_ID` | Only for a key that isn't scoped to a workspace |
 | `EMAIL_LIVE`, `EMAIL_API_KEY`, `EMAIL_FROM`, `EMAIL_ALLOWLIST` | Resend. Real sends go only to allowlisted addresses |
+| `EMAIL_REDIRECT_TO` | Test on real profiles: every email goes to this address instead, which must be on the allowlist |
 | `SLACK_LIVE`, `SLACK_WEBHOOK_URL` | Sales cards |
 | `APP_BASE_URL` | The public URL used in sandbox links |
 | `DEMO_PASSWORD` | Basic auth for the dashboard (user `demo`). Set this on any public host, because signups spend credits |

@@ -231,14 +231,37 @@ All of these passed every test. We found them by reading what a real person woul
 - **Worked:** the persona now says these are a sample to try the API on, the email states what was searched, word for word from the request, and the subject makes no claim about their market. The result reads better as well: real records as test data for a vector database.
 - **Citations recited their company back to them,** with long URLs. They're now short.
 
+## Connecting the agent and the email
+The profile agent and new email designs were merged separately, and neither was connected to the pipeline. The team also settled what the product is: a service any company can use, with Claude combining what the company offers and who signed up.
+
+### The real report didn't match the sample
+- **Problem:** our parser was built from an earlier sample, and would have rejected every real report. The agent writes `name`, has no `status` or `confidence`, and cites plain URLs.
+- **Worked:** running the agent once before finishing the parser. The README described the format, but only a real file showed what mattered.
+- **Note:** the agent can't confirm identity, so we now decide that ourselves from the email's domain and our own search.
+
+### The agent's credit figures were wrong
+- **Problem:** the report's table said 2.3 credits, while the balance fell by 9.83. Paid calls were listed as "free, refused or empty".
+- **What we nearly did:** the plan turned off the balance check, because it's account-wide and blocks the server briefly. That would have left the credit cap reading almost nothing.
+- **Worked:** keep the balance, run one agent at a time so it stays correct, and charge the signup the run's real total.
+
+### A finished report was thrown away
+- **Problem:** the agent took 92 s on one run and 184 s on the next. It researched for about a minute, then spent two minutes writing. It saved at 177 s, hit our 180 s limit while closing down, and we discarded 7 credits of finished work.
+- **Worked:** if the report is saved when time runs out, we keep it.
+
+### A company's information has to be facts
+- **Worked:** Supabase's services come from its own pages, and every link was checked. Links come from that file, so Claude can't invent one. A sample written from memory was removed.
+
+### ngrok wouldn't connect from campus Wi-Fi
+- **Problem:** `ERR_NGROK_8000`, "all resolvers failed", though the machine reaches ngrok's server. Pointing it at the machine's DNS servers didn't help.
+- **Worked around:** the main email's links go to supabase.com, so the test didn't depend on the tunnel.
+
 ## What this build still hasn't proved
 Proved on real data: the request and response shapes for company identify, enrich, job search, person search, company search and autocomplete; both query playbooks; a sandbox pill flipping a signup to Activated; and a send accepted by Resend.
 
 Still open:
 
 - The repeat-identity catch on real data, across two addresses for one real person.
-- The ReAct loop itself, which isn't merged. We've tested its sample output, not the loop: real timing, failure rate and report quality across different people are unknown.
-- The allowed `status` and `confidence` values in a report. We've only seen `resolved` and `confirmed`, and anything else asks.
+- How the agent behaves across many people: real timing, failure rate and how often it settles on a namesake. We've run it on a handful.
 - How consistent Claude is. It changed its mind on one company before the persona wording was fixed, and we've only rerun that case twice since.
 - The academic playbook on real data, because `scholar-articles` is returning 503.
 - Delivery to a real inbox, and real Slack posts.

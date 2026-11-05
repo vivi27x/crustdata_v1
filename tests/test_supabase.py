@@ -192,7 +192,7 @@ class FakeAgent:
     most_at_once = 0
 
     def __init__(self, settings, email, name):
-        self.email, self.name, self.log, self.budget = email, name, [], FakeBudget()
+        self.email, self.name, self.log, self.budget, self.saved = email, name, [], FakeBudget(), None
 
     async def run(self):
         FakeAgent.running += 1
@@ -200,6 +200,11 @@ class FakeAgent:
         self.log.append({"tool": "crustdata__execute", "crustdata_tools": ["person_search"], "allowed": True})
         await asyncio.sleep(0.03)
         FakeAgent.running -= 1
+        if self.behaviour == "slow to close":
+            self.saved = Path(FakeAgent.folder) / "user.md"
+            self.saved.write_text("the finished report")
+            self.budget.spent = 7.03
+            await asyncio.sleep(30)
         if self.behaviour == "crash":
             self.budget.spent = 3.0
             raise RuntimeError("agent blew up")
@@ -246,6 +251,16 @@ async def test_a_crash_still_charges_what_was_spent(live_client, monkeypatch):
     with pytest.raises(RuntimeError):
         await react_profiles.build_report(live_client, run_ctx, "a@b.co", "A Person", SUPABASE)
     assert run_ctx.ledger.spent == 3.0
+
+
+async def test_a_report_saved_at_the_deadline_is_kept(live_client, monkeypatch):
+    """A real run saved at 177 s and hit the limit while closing, wasting 7 credits of research."""
+    monkeypatch.setattr(FakeAgent, "behaviour", "slow to close")
+    run_ctx = ctx()
+    async with asyncio.timeout(0.1):
+        report = await react_profiles.build_report(live_client, run_ctx, "a@b.co", "A Person", SUPABASE)
+    assert report == "the finished report"
+    assert run_ctx.ledger.spent == 7.03
 
 
 async def test_no_report_raises_so_the_basic_builder_takes_over(live_client, monkeypatch):

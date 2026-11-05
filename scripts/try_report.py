@@ -2,7 +2,7 @@
 """Runs a profile report through the real pipeline, shows every step, and sends nothing.
 
     uv run python scripts/try_report.py example_user.md
-    uv run python scripts/try_report.py example_user.md --persona whisprflow
+    uv run python scripts/try_report.py example_user.md --persona crustdata
 
 It stands in for the ReAct loop by handing over the file you give it, so you can check a report
 without running the loop. It uses Claude and Crustdata from .env, so it spends real credits: about

@@ -80,8 +80,11 @@ async def build_report(
         progress = asyncio.create_task(_show_progress(agent, ctx))
         try:
             run = await agent.run()
-        except BaseException:  # A stopped run writes no report, but its credits are still gone.
+        except (Exception, asyncio.CancelledError):
             _charge(ctx, agent.budget.spent, "credits the profile agent spent before it stopped")
+            if agent.saved:  # It saved the report, then ran out of time closing down. Don't waste it.
+                _note(ctx, "report saved just before the time limit, so we kept it")
+                return agent.saved.read_text()
             raise
         finally:
             progress.cancel()

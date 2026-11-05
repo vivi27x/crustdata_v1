@@ -8,8 +8,13 @@ Self-serve signups to an API product get a key and the docs, don't know what to 
 ## What CrustFlow does
 For every signup, from their name and email: identify the person and company, infer the use case with cited evidence, run the first Crustdata query, deliver results plus runnable code plus a one-click second call, route to sales or self-serve, and catch abuse.
 
+## The service
+CrustFlow works for any company with self-serve signups. Three inputs make the email: what the company offers, the signup's profile, and Claude. The demo mimics Supabase, labelled a sample in every email, and sent only to the team's inbox.
+
+Emails for Crustdata's own searches carry curl for engineers; everyone else gets the code in the sandbox, one click away.
+
 ## Vendor personas
-CrustFlow works for a vendor, described in `app/personas/`: what it sells, who it's for, and what to look for in a signup's profile. Claude reads this to pick a segment. A segment with a playbook below runs a search. Any other segment gets a tailored message with a call to action, because a search only makes sense when the vendor sells data.
+A company is described in `app/personas/`: what it sells, its services and features, who signs up, and what to look for. Claude reads this to pick a segment and the services that fit the person. A segment with a playbook below runs a search. Any other segment gets the personal email, because a search only makes sense when the company sells data.
 
 ## Playbooks
 | Playbook | Who | Signal | First query | Delivered |

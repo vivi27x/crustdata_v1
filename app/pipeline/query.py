@@ -26,6 +26,7 @@ TARGET_PEOPLE = 10
 TARGET_COMPANIES = 5
 ENOUGH_COMPANIES = 3  # Enough to find buyers at. Relaxing past this spends what the people search needs.
 FALLBACK_ROLE = "Software Engineer"
+TITLE_FIELD = "experience.employment_details.current.title"
 PERSON_AUTOCOMPLETE = "/person/search/autocomplete"
 COMPANY_AUTOCOMPLETE = "/company/search/autocomplete"
 
@@ -188,7 +189,7 @@ async def _people(client, ctx, outcome, rungs) -> None:
 async def run_recruiting(client: CrustdataClient, ctx: RunContext, decision: Decision, outcome: QueryOutcome) -> None:
     slots = decision.slots
     role = strip_padding(slots.target_role) or FALLBACK_ROLE
-    title = await snap(client, ctx, PERSON_AUTOCOMPLETE, "experience.employment_details.current.title", role, outcome)
+    title = await snap(client, ctx, PERSON_AUTOCOMPLETE, TITLE_FIELD, role, outcome)
     city = await snap(client, ctx, PERSON_AUTOCOMPLETE, "basic_profile.location.city", slots.target_city, outcome)
     country = await snap(
         client, ctx, PERSON_AUTOCOMPLETE, "basic_profile.location.country",
@@ -218,7 +219,9 @@ async def run_gtm(
     outcome.supporting, outcome.supporting_rows = best, companies
     domains = [c["domain"] for c in companies if c.get("domain")]
     if domains:
-        await _people(client, ctx, outcome, gtm.buyer_ladder(domains))
+        buyer = strip_padding(slots.buyer_title)
+        buyer = await snap(client, ctx, PERSON_AUTOCOMPLETE, TITLE_FIELD, buyer, outcome)
+        await _people(client, ctx, outcome, gtm.buyer_ladder(domains, buyer))
 
 
 async def run_academic(client: CrustdataClient, ctx: RunContext, decision: Decision, outcome: QueryOutcome) -> None:

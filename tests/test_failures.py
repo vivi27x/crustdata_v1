@@ -7,6 +7,7 @@ import pytest
 from app import db
 from app.crustdata import client as client_module
 from app.crustdata.client import Ledger, OutOfCredits, RunContext, Unavailable
+from app.personas import load_personas
 from app.llm import LLM, LLMFailure, LLMOutput
 from app.models import EvidenceTable, Status
 from app.pipeline.run import process_signup
@@ -18,6 +19,9 @@ def fast_backoff(monkeypatch):
         return None
 
     monkeypatch.setattr(client_module.asyncio, "sleep", no_sleep)
+
+CRUSTDATA = load_personas()["crustdata"]
+
 
 
 async def run(services, raw):
@@ -304,10 +308,10 @@ class FakeAnthropic:
 
 
 GOOD = LLMOutput.model_validate({
-    "playbook": "recruiting", "confidence": 0.9,
+    "segment": "recruiting", "confidence": 0.9, "opening": {"claim": "", "evidence_ids": []},
     "reasons": [{"claim": "You are hiring engineers.", "evidence_ids": ["E1"]}],
     "slots": {"target_role": "Senior Backend Engineer", "target_city": "Bengaluru", "target_country": "India",
-              "icp_industry": "", "research_field": ""},
+              "icp_industry": "", "buyer_title": "", "research_field": ""},
 }).model_dump_json()
 
 
@@ -323,8 +327,8 @@ def table():
 
 async def test_llm_call_uses_structured_output(services):
     fake = FakeAnthropic(FakeResponse(GOOD))
-    output = await llm_with(services, fake).classify(None, table(), "hirefast.in")
-    assert output.playbook == "recruiting"
+    output = await llm_with(services, fake).classify(None, table(), "hirefast.in", CRUSTDATA)
+    assert output.segment == "recruiting"
     assert fake.seen["output_config"]["format"]["type"] == "json_schema"
     assert fake.seen["model"] == services.settings.llm_model
 
@@ -333,13 +337,13 @@ async def test_llm_call_uses_structured_output(services):
 async def test_llm_unusable_stop_reasons_fail_cleanly(services, stop_reason):
     fake = FakeAnthropic(FakeResponse(GOOD, stop_reason))
     with pytest.raises(LLMFailure):
-        await llm_with(services, fake).classify(None, table(), "hirefast.in")
+        await llm_with(services, fake).classify(None, table(), "hirefast.in", CRUSTDATA)
 
 
 async def test_llm_garbage_output_fails_cleanly(services):
     fake = FakeAnthropic(FakeResponse("not json at all"))
     with pytest.raises(LLMFailure):
-        await llm_with(services, fake).classify(None, table(), "hirefast.in")
+        await llm_with(services, fake).classify(None, table(), "hirefast.in", CRUSTDATA)
 
 
 async def test_llm_outage_falls_back_to_rules_and_still_delivers(services):
@@ -354,9 +358,9 @@ async def test_llm_outage_falls_back_to_rules_and_still_delivers(services):
 async def test_invented_citations_are_dropped(services):
     """Judges' second question: a claim with no real source must not reach anyone."""
     hallucinated = LLMOutput.model_validate({
-        "playbook": "recruiting", "confidence": 0.95,
+        "segment": "recruiting", "confidence": 0.95, "opening": {"claim": "", "evidence_ids": []},
         "reasons": [{"claim": "They raised $50M last week.", "evidence_ids": ["E99"]}],
-        "slots": {"target_role": "", "target_city": "", "target_country": "", "icp_industry": "", "research_field": ""},
+        "slots": {"target_role": "", "target_city": "", "target_country": "", "icp_industry": "", "buyer_title": "", "research_field": ""},
     }).model_dump_json()
     services.llm.client = FakeAnthropic(FakeResponse(hallucinated))
     signup = await run(services, "priya@hirefast.in")
@@ -366,13 +370,13 @@ async def test_invented_citations_are_dropped(services):
 
 async def test_one_invented_id_in_a_reason_drops_that_reason(services):
     mixed = LLMOutput.model_validate({
-        "playbook": "recruiting", "confidence": 0.95,
+        "segment": "recruiting", "confidence": 0.95, "opening": {"claim": "", "evidence_ids": []},
         "reasons": [
             {"claim": "Your work centres on hiring.", "evidence_ids": ["E1"]},
             {"claim": "They raised $50M last week.", "evidence_ids": ["E1", "E99"]},
         ],
         "slots": {"target_role": "Senior Backend Engineer", "target_city": "Bengaluru", "target_country": "India",
-                  "icp_industry": "", "research_field": ""},
+                  "icp_industry": "", "buyer_title": "", "research_field": ""},
     }).model_dump_json()
     services.llm.client = FakeAnthropic(FakeResponse(mixed))
     signup = await run(services, "priya@hirefast.in")
@@ -383,10 +387,10 @@ async def test_one_invented_id_in_a_reason_drops_that_reason(services):
 
 async def test_model_cannot_pick_a_recruiter_role_as_the_target(services):
     output = LLMOutput.model_validate({
-        "playbook": "recruiting", "confidence": 0.9,
+        "segment": "recruiting", "confidence": 0.9, "opening": {"claim": "", "evidence_ids": []},
         "reasons": [{"claim": "You are hiring.", "evidence_ids": ["E1"]}],
         "slots": {"target_role": "Senior Recruiter", "target_city": "", "target_country": "India",
-                  "icp_industry": "", "research_field": ""},
+                  "icp_industry": "", "buyer_title": "", "research_field": ""},
     }).model_dump_json()
     services.llm.client = FakeAnthropic(FakeResponse(output))
     signup = await run(services, "priya@hirefast.in")

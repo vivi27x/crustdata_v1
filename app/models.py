@@ -165,6 +165,7 @@ class Slots(BaseModel):
     target_country: str = ""
     icp_industry: str = ""
     research_field: str = ""
+    buyer_title: str = ""
 
 
 @dataclass
@@ -174,6 +175,8 @@ class Decision:
     reasons: list[Reason]
     slots: Slots
     decided_by: str  # "rules" | "llm" | "rules-fallback" | "intent"
+    segment: str = ""  # The persona's segment id.
+    opening: Reason | None = None  # Claude's first lines, with their citations.
 
 
 @dataclass

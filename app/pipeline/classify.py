@@ -6,8 +6,9 @@ import re
 
 from app import db, events
 from app.config import Settings
-from app.llm import LLM, LLMFailure, LLMOutput
+from app.llm import LLM, LLMFailure, LLMOutput, LLMReason
 from app.models import Company, Decision, Evidence, EvidenceTable, Person, Playbook, Reason, Slots
+from app.personas import VendorPersona
 
 STUDENT = re.compile(r"\b(student|undergrad|undergraduate|b\.?\s?tech|m\.?\s?tech|fresher|sophomore|freshman)\b", re.I)
 ACADEMIC = re.compile(
@@ -21,6 +22,8 @@ GTM = re.compile(
     r"business development|partnerships)\b",
     re.I,
 )
+CONTACT_DETAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+|\+?\d[\d\s().-]{7,}\d")
+MAX_OPENING = 400
 RECRUITER_ROLE = re.compile(r"\b(recruit\w*|talent|sourcer|hr|human resources)\b", re.I)
 
 
@@ -132,14 +135,26 @@ def _clean(value: str) -> str:
     return " ".join(value.split())[:80]
 
 
-def _from_llm(output: LLMOutput, table: EvidenceTable, person: Person, company: Company) -> Decision | None:
+def _opening(opening: LLMReason, table: EvidenceTable) -> Reason | None:
+    """An opening goes out under our name, so it must be backed by real rows and hold no contact details."""
+    text = " ".join(opening.claim.split())
+    cited = [item for item in (table.get(i) for i in opening.evidence_ids) if item is not None]
+    if not text or len(text) > MAX_OPENING or CONTACT_DETAIL.search(text):
+        return None
+    return Reason(text, cited) if cited and len(cited) == len(opening.evidence_ids) else None
+
+
+def _from_llm(
+    output: LLMOutput, table: EvidenceTable, person: Person, company: Company, persona: VendorPersona
+) -> Decision | None:
     """Keeps only reasons backed by real evidence. No reasons left means no decision."""
     reasons: list[Reason] = []
     for reason in output.reasons:
         cited = [item for item in (table.get(i) for i in reason.evidence_ids) if item is not None]
         if cited and len(cited) == len(reason.evidence_ids):
             reasons.append(Reason(_clean(reason.claim)[:200], cited))
-    playbook = Playbook(output.playbook)
+    segment = persona.segment(output.segment)
+    playbook = segment.playbook if segment else Playbook.UNKNOWN
     if not reasons and playbook is not Playbook.UNKNOWN:
         return None
 
@@ -150,11 +165,14 @@ def _from_llm(output: LLMOutput, table: EvidenceTable, person: Person, company: 
         target_country=_clean(output.slots.target_country) or fallback.target_country,
         icp_industry=_clean(output.slots.icp_industry) or fallback.icp_industry,
         research_field=_clean(output.slots.research_field) or fallback.research_field,
+        buyer_title=_clean(output.slots.buyer_title),
     )
     if RECRUITER_ROLE.search(slots.target_role):
         slots.target_role = fallback.target_role
     confidence = min(1.0, max(0.0, output.confidence))
-    return Decision(playbook, confidence, reasons, slots, "llm")
+    return Decision(
+        playbook, confidence, reasons, slots, "llm", segment=output.segment, opening=_opening(output.opening, table)
+    )
 
 
 async def classify(
@@ -165,6 +183,7 @@ async def classify(
     company: Company,
     table: EvidenceTable,
     domain: str,
+    persona: VendorPersona,
     *,
     forced: Playbook | None = None,
 ) -> Decision:
@@ -172,8 +191,8 @@ async def classify(
     decision: Decision | None = None
     if llm.available:
         try:
-            output = await llm.classify(signup_id, table, domain)
-            decision = _from_llm(output, table, person, company)
+            output = await llm.classify(signup_id, table, domain, persona)
+            decision = _from_llm(output, table, person, company, persona)
             if decision is None:
                 events.publish("call", db.log_call(
                     signup_id=signup_id, kind="agent", endpoint="citations",
@@ -186,10 +205,15 @@ async def classify(
         decided_by = "rules-fallback" if llm.available else "rules"
         if forced is None:
             decision = decide_by_rules(person, company, table, decided_by=decided_by)
+            if persona.has(decision.playbook.value):
+                decision.segment = decision.playbook.value
+            else:  # Our rules only know Crustdata's segments, so for anyone else we ask.
+                decision = Decision(Playbook.UNKNOWN, 0.3, [], decision.slots, decided_by)
         else:
             decision = Decision(forced, 0.75, [], default_slots(person, company), decided_by)
     if forced is not None:
         decision.playbook = forced
+        decision.segment = forced.value
         decision.confidence = max(decision.confidence, settings.classify_confidence_min)
         if not decision.reasons:
             profile = first_evidence(table, "basic_profile.headline") or first_evidence(table, "basic_profile.current_title")

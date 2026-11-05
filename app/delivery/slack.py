@@ -22,12 +22,16 @@ def blocks(brief: dict[str, Any]) -> list[dict[str, Any]]:
         f"• {r['claim']} _({'; '.join(c['citation'] for c in r['citations'])})_" for r in brief["reasons"]
     )
     assumptions = "\n".join(f"• {a}" for a in brief["assumptions"])
-    return [
+    sections = [
         {"type": "header", "text": {"type": "plain_text", "text": f"High fit: {brief['who']}"[:HEADER_LIMIT]}},
         _section(f"*Why*\n{reasons}"),
-        _section(f"*Estimated {brief['credits_per_month']:,} credits per month*\n{assumptions}"),
-        _section(f"*Freshest signal*\n{brief['freshest']}"),
     ]
+    if brief.get("match_note"):
+        sections.append(_section(f"*Identity*\n{brief['match_note']}"))
+    if brief.get("credits_per_month") is not None:
+        sections.append(_section(f"*Estimated {brief['credits_per_month']:,} credits per month*\n{assumptions}"))
+    sections.append(_section(f"*Freshest signal*\n{brief['freshest']}"))
+    return sections
 
 
 class SlackNotifier:

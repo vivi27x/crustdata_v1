@@ -51,7 +51,9 @@ def headline(decision: Decision, outcome: QueryOutcome) -> str:
     count = len(outcome.rows)
     label = outcome.primary.label if outcome.primary else ""
     if decision.playbook is Playbook.GTM:
-        return f"{count} buyers at {len(outcome.supporting_rows)} companies that fit your market"
+        companies = f"{count} buyers at {len(outcome.supporting_rows)} companies"
+        dropped_market = outcome.supporting and "any industry" in outcome.supporting.label
+        return companies if dropped_market else f"{companies} that fit your market"
     if decision.playbook is Playbook.ACADEMIC:
         return f"{count} papers for your research"
     if decision.playbook is Playbook.INVESTOR:
@@ -73,6 +75,32 @@ def code_blocks(outcome: QueryOutcome) -> list[dict[str, str]]:
     return blocks
 
 
+def relaxed_note(outcome: QueryOutcome) -> str:
+    """Says what we actually searched for when the strictest search came up short."""
+    if not outcome.relaxed:
+        return ""
+    labels = [a.label for a in (outcome.supporting, outcome.primary) if a is not None]
+    return f"The strictest search found too few, so these come from a wider one: {'; '.join(labels)}."
+
+
+def render_message(
+    settings: Settings, decision: Decision, persona: VendorPersona, intent_token: str
+) -> tuple[str, str]:
+    segment = persona.segment(decision.segment)
+    subject = f"Your best first step with {persona.name}"
+    html = env.get_template("email/message.html").render(
+        vendor=persona.name,
+        headline=subject,
+        opening=decision.opening.to_dict() if decision.opening else None,
+        first_value=segment.first_value if segment else "",
+        cta_label=segment.cta_label if segment else "",
+        cta_url=segment.cta_url if segment else "",
+        reasons=[r.to_dict() for r in decision.reasons],
+        intent_url=f"{settings.app_base_url}/intent/{intent_token}",
+    )
+    return subject, html
+
+
 def render_results(
     settings: Settings, decision: Decision, outcome: QueryOutcome, sandbox_token: str, intent_token: str
 ) -> tuple[str, str]:
@@ -83,7 +111,8 @@ def render_results(
         columns=COLUMNS[kind],
         rows=table_rows(kind, outcome.rows),
         companies=outcome.supporting_rows,
-        relaxed=bool(outcome.relaxed),
+        relaxed=relaxed_note(outcome),
+        opening=decision.opening.to_dict() if decision.opening else None,
         reasons=[r.to_dict() for r in decision.reasons],
         code=code_blocks(outcome),
         sandbox_url=f"{settings.app_base_url}/sandbox/{sandbox_token}",
@@ -97,6 +126,7 @@ def render_intent(settings: Settings, intent_token: str, persona: VendorPersona)
     base = f"{settings.app_base_url}/intent/{intent_token}"
     html = env.get_template("email/intent.html").render(
         vendor=persona.name,
+        runs_searches=persona.runs_searches,
         options=[(label, f"{base}?choice={key}") for key, label in persona.buttons().items()],
     )
     return subject, html

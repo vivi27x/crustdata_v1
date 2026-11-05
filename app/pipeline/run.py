@@ -141,6 +141,11 @@ async def finish_gate(s: Services, signup_id: str, email: gates.Email, gate: gat
 async def query_and_deliver(
     s: Services, ctx: RunContext, signup_id: str, to: str, person: Person, company: Company, decision: Decision
 ) -> None:
+    persona = persona_of(s, db.get_signup(signup_id) or {})
+    if decision.playbook is Playbook.MESSAGE:
+        await deliver_message(s, signup_id, to, person, company, decision, persona)
+        return
+
     set_state(signup_id, Status.QUERYING, playbook=decision.playbook.value)
     outcome = await query.run_query(s.client, ctx, decision, company.domain)
     store_query(signup_id, outcome)
@@ -165,8 +170,26 @@ async def query_and_deliver(
         ttfr_ms=ttfr_ms,
     )
     await send_email(s, signup_id, to, subject, html)
+    await route_signup(s, signup_id, to, person, company, decision, outcome, persona)
 
-    if route.is_high_fit(s.settings, decision, company):
+
+async def deliver_message(
+    s: Services, signup_id: str, to: str, person: Person, company: Company, decision: Decision, persona: VendorPersona
+) -> None:
+    """For a vendor with no search to run: the tailored message is the first result."""
+    set_state(signup_id, Status.DELIVERING, playbook=decision.playbook.value)
+    subject, html = deliver.render_message(s.settings, decision, persona, intent_token_for(signup_id))
+    signup = db.get_signup(signup_id) or {}
+    db.update_signup(signup_id, ttfr_ms=int((time.time() - signup.get("created_at", time.time())) * 1000))
+    await send_email(s, signup_id, to, subject, html)
+    await route_signup(s, signup_id, to, person, company, decision, QueryOutcome(decision.playbook, None, []), persona)
+
+
+async def route_signup(
+    s: Services, signup_id: str, to: str, person: Person, company: Company, decision: Decision,
+    outcome: QueryOutcome, persona: VendorPersona,
+) -> None:
+    if route.is_high_fit(s.settings, decision, company, persona):
         brief = route.build_brief(person, company, decision, outcome, to)
         slack_status, detail = await s.slack.post(brief)
         delivery_note(signup_id, "slack", slack_status, detail)
@@ -189,7 +212,9 @@ def store_decision(signup_id: str, decision: Decision, evidence: list[Evidence])
             "playbook": decision.playbook.value,
             "confidence": decision.confidence,
             "decided_by": decision.decided_by,
+            "segment": decision.segment,
             "reasons": [r.to_dict() for r in decision.reasons],
+            "opening": decision.opening.to_dict() if decision.opening else None,
             "slots": decision.slots.model_dump(),
         },
         evidence=[dataclasses.asdict(e) for e in evidence],
@@ -277,7 +302,7 @@ async def run_signup(s: Services, signup_id: str) -> None:
     set_state(signup_id, Status.CLASSIFYING)
     table = build_evidence(person, company)
     decision = await classify_module.classify(
-        s.llm, settings, signup_id, person, company, table, email.domain, forced=forced
+        s.llm, settings, signup_id, person, company, table, email.domain, persona, forced=forced
     )
     store_decision(signup_id, decision, table.items)
 
@@ -337,7 +362,7 @@ def intent_decision(signup: dict[str, Any], segment: Segment) -> tuple[Decision,
     today = dt.date.today().isoformat()
     label = segment.label
     reason = Reason(f"You told us you're working on {label}.", [Evidence("E0", "signup", "intent button", label, today)])
-    return Decision(segment.playbook, 1.0, [reason], slots, "intent"), person, company
+    return Decision(segment.playbook, 1.0, [reason], slots, "intent", segment=segment.id), person, company
 
 
 async def run_intent(s: Services, signup_id: str, choice: str) -> None:

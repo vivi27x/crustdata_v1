@@ -7,10 +7,12 @@ from typing import Any
 from app.config import Settings
 from app.delivery.estimate import estimate_credits
 from app.models import Company, Decision, Person, Playbook, QueryOutcome
+from app.personas import VendorPersona
 
 
-def is_high_fit(settings: Settings, decision: Decision, company: Company) -> bool:
-    if decision.playbook not in (Playbook.RECRUITING, Playbook.GTM) or not company.matched:
+def is_high_fit(settings: Settings, decision: Decision, company: Company, persona: VendorPersona) -> bool:
+    segment = persona.segment(decision.segment)
+    if segment is None or not segment.sales_alert or not company.matched:
         return False
     return (company.headcount or 0) >= settings.high_fit_min_headcount or (
         company.openings or 0
@@ -34,7 +36,8 @@ def freshest_signal(rows: list[dict[str, Any]]) -> str:
 
 
 def build_brief(person: Person, company: Company, decision: Decision, outcome: QueryOutcome, email: str) -> dict[str, Any]:
-    estimate = estimate_credits(decision.playbook, company)
+    runs_on_credits = decision.playbook in (Playbook.RECRUITING, Playbook.GTM)
+    estimate = estimate_credits(decision.playbook, company) if runs_on_credits else None
     title = f", {person.title}" if person.title else ""
     who = f"{person.name or email}{title}, {company.name}"
     return {
@@ -42,7 +45,8 @@ def build_brief(person: Person, company: Company, decision: Decision, outcome: Q
         "email": email,
         "playbook": decision.playbook.value,
         "reasons": [r.to_dict() for r in decision.reasons],
-        "credits_per_month": estimate.credits_per_month,
-        "assumptions": estimate.assumptions,
+        "match_note": person.match_note,
+        "credits_per_month": estimate.credits_per_month if estimate else None,
+        "assumptions": estimate.assumptions if estimate else [],
         "freshest": freshest_signal(outcome.rows),
     }

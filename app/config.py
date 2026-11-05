@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     profile_builder: str = "basic"  # basic | react
     profile_timeout_s: float = 25.0
     llm_model: str = "claude-opus-5-5"
-    llm_timeout_s: float = 10.0
+    llm_timeout_s: float = 15.0
 
     # Delivery. Both are off by default: nothing leaves the app until someone opts in.
     email_api_key: str = ""

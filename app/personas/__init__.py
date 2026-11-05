@@ -66,6 +66,10 @@ class VendorPersona(BaseModel):
     def buttons(self) -> dict[str, str]:
         return {s.id: s.label for s in self.segments if s.button}
 
+    @property
+    def runs_searches(self) -> bool:
+        return any(s.playbook is not Playbook.MESSAGE for s in self.segments)
+
     def segment_ids(self) -> list[str]:
         return [*(s.id for s in self.segments), UNKNOWN]
 

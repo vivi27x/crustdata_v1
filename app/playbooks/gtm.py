@@ -9,6 +9,19 @@ from app.playbooks.base import (
     replace_condition,
 )
 
+# Every value here was checked against company autocomplete, so Claude can't pick one that won't match.
+ICP_INDUSTRIES = [
+    "Software Development", "Technology, Information and Internet", "IT Services and IT Consulting",
+    "Computer and Network Security", "Financial Services", "Banking", "Insurance",
+    "Venture Capital and Private Equity Principals", "Human Resources Services", "Staffing and Recruiting",
+    "Hospitals and Health Care", "Pharmaceutical Manufacturing", "Biotechnology Research", "Retail",
+    "Retail Apparel and Fashion", "Manufacturing", "Motor Vehicle Manufacturing",
+    "Transportation, Logistics, Supply Chain and Storage", "Real Estate", "Construction", "Education",
+    "Higher Education", "E-Learning Providers", "Advertising Services", "Marketing Services",
+    "Business Consulting and Services", "Legal Services", "Accounting", "Telecommunications",
+    "Food and Beverage Services", "Hospitality", "Non-profit Organizations", "Government Administration",
+    "Oil and Gas", "Utilities", "Entertainment Providers", "Media Production", "Professional Services", "Wholesale",
+]
 BUYERS = ["CXO", "Vice President", "Director"]
 BUYERS_WIDE = [*BUYERS, "Owner / Partner", "Experienced Manager"]
 
@@ -34,13 +47,16 @@ def company_ladder(industry: str, country: str, exclude_domain: str) -> list[Run
     ]
 
 
-def buyer_ladder(domains: list[str]) -> list[Rung]:
+def buyer_ladder(domains: list[str], buyer_title: str = "") -> list[Rung]:
     at_companies = cond(DOMAIN, "in", domains)
-    return [
+    rungs = [
         Rung("CXO, VP and Director buyers", person_body([at_companies, cond(SENIORITY, "in", BUYERS)])),
         Rung("Buyers including managers and owners", person_body([at_companies, cond(SENIORITY, "in", BUYERS_WIDE)])),
         Rung("Anyone at these companies", person_body([at_companies])),
     ]
+    if buyer_title:
+        rungs.insert(0, Rung(f"{buyer_title} at these companies", person_body([at_companies, cond(TITLE, "(.)", buyer_title)])))
+    return rungs[:3]
 
 
 def pills(body: dict[str, Any]) -> list[PillDef]:

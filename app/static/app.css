@@ -39,6 +39,7 @@ button:focus-visible, input:focus-visible, a:focus-visible, summary:focus-visibl
 .wordmark { font-weight: 700; font-size: 17px; white-space: nowrap; }
 .wordmark span { margin-left: 8px; font-weight: 400; font-size: 13px; color: var(--muted); }
 .signup-form { display: flex; gap: 8px; flex: 1; min-width: 200px; max-width: 460px; margin-left: auto; }
+.signup-form select { padding: 8px 6px; background: var(--panel); border: 1px solid var(--line, #d9d2c4); border-radius: 6px; font: inherit; }
 .signup-form input { flex: 1; min-width: 0; padding: 8px 10px; background: #fff; border: 1px solid var(--line); border-radius: 7px; }
 .actions { display: flex; gap: 8px; }
 .topbar button { padding: 8px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 7px; white-space: nowrap; }

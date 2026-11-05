@@ -206,7 +206,11 @@ function renderSalesTab(signup) {
     reason.citations.forEach((c) => li.append(el("span", "cite", `${c.value} (${c.citation})`)));
     reasons.append(li);
   });
-  card.append(reasons, el("h4", "", `Estimated ${brief.credits_per_month.toLocaleString()} credits per month`));
+  card.append(reasons);
+  if (brief.match_note) card.append(el("h4", "", "Identity"), el("p", "", brief.match_note));
+  if (brief.credits_per_month !== null && brief.credits_per_month !== undefined) {
+    card.append(el("h4", "", `Estimated ${brief.credits_per_month.toLocaleString()} credits per month`));
+  }
   const assumptions = el("ul", "assumptions");
   brief.assumptions.forEach((a) => assumptions.append(el("li", "", a)));
   card.append(assumptions, el("h4", "", "Freshest signal"), el("p", "", brief.freshest));
@@ -220,7 +224,13 @@ function renderWhyTab(signup) {
   if (decision) {
     const section = el("section", "why-section");
     const by = { llm: "Claude", rules: "rules", "rules-fallback": "rules, after Claude failed", intent: "the signup's own choice" };
-    section.append(el("h3", "", `Decided by ${by[decision.decided_by] || decision.decided_by}`));
+    section.append(el("h3", "", `Decided by ${by[decision.decided_by] || decision.decided_by}, for ${signup.persona_name}`));
+    if (signup.person && signup.person.match_note) section.append(el("p", "cite", `This person: ${signup.person.match_note}`));
+    if (decision.opening) {
+      section.append(el("h3", "", "Opening"), el("p", "", decision.opening.claim));
+      decision.opening.citations.forEach((c) => section.append(el("span", "cite", `${c.value} (${c.citation})`)));
+      section.append(el("h3", "", "Reasons"));
+    }
     const list = el("ul");
     decision.reasons.forEach((reason) => {
       const li = el("li", "", reason.claim);
@@ -351,7 +361,8 @@ $("signup-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const input = $("signup-email");
   const name = $("signup-name");
-  const { ids } = await post("/api/signups", { email: input.value, name: name.value });
+  const persona = $("signup-persona").value;
+  const { ids } = await post("/api/signups", { email: input.value, name: name.value, persona });
   input.value = "";
   name.value = "";
   app.selected = ids[0];

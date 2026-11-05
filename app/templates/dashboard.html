@@ -5,6 +5,9 @@
 <header class="topbar">
   <div class="wordmark">CrustFlow <span>the solutions engineer for every signup</span></div>
   <form id="signup-form" class="signup-form">
+    <select id="signup-persona" aria-label="Vendor">
+      {% for p in mode.personas %}<option value="{{ p.id }}"{% if p.id == mode.persona %} selected{% endif %}>{{ p.name }}</option>{% endfor %}
+    </select>
     <input id="signup-name" type="text" placeholder="Full name" autocomplete="off" aria-label="Signup name">
     <input id="signup-email" type="text" placeholder="Work email" autocomplete="off" aria-label="Signup email">
     <button class="primary">Sign up</button>

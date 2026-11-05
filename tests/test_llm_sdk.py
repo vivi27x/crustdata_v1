@@ -5,9 +5,13 @@ import json
 import anthropic
 import httpx2
 
+from app.personas import load_personas
 from app.llm import LLM, LLMOutput
 from app.models import EvidenceTable
 from tests.conftest import make_settings
+
+CRUSTDATA = load_personas()["crustdata"]
+
 
 
 def walk_objects(schema):
@@ -24,9 +28,9 @@ def walk_objects(schema):
 async def test_request_shape_on_the_wire(tmp_path):
     seen = {}
     output = {
-        "playbook": "gtm", "confidence": 0.8,
+        "segment": "gtm", "confidence": 0.8, "opening": {"claim": "", "evidence_ids": []},
         "reasons": [{"claim": "You sell.", "evidence_ids": ["E1"]}],
-        "slots": {"target_role": "", "target_city": "", "target_country": "", "icp_industry": "SaaS", "research_field": ""},
+        "slots": {"target_role": "", "target_city": "", "target_country": "", "icp_industry": "SaaS", "buyer_title": "", "research_field": ""},
     }
 
     def handler(request):
@@ -44,9 +48,9 @@ async def test_request_shape_on_the_wire(tmp_path):
     )
     table = EvidenceTable()
     table.add("person/identify", "basic_profile.current_title", "Founder", "2026-10-20")
-    result = await LLM(make_settings(tmp_path), client=client).classify(None, table, "acme.com")
+    result = await LLM(make_settings(tmp_path), client=client).classify(None, table, "acme.com", CRUSTDATA)
 
-    assert isinstance(result, LLMOutput) and result.playbook == "gtm"
+    assert isinstance(result, LLMOutput) and result.segment == "gtm"
     body = seen["body"]
     assert body["model"] == "claude-opus-5-5"
     assert body["fallbacks"] == "default"

@@ -97,6 +97,8 @@ def mode_info(s: Services) -> dict[str, Any]:
         "label": label,
         "llm": s.settings.llm_model if s.llm.available else "Rules only (no Claude key)",
         "email_live": s.settings.email_live,
+        "persona": s.settings.vendor_persona,
+        "personas": [{"id": p.id, "name": p.name} for p in s.personas.values()],
         "slack_live": s.settings.slack_live,
     }
 
@@ -148,11 +150,12 @@ async def get_kpis() -> dict[str, Any]:
 
 
 @app.get("/api/signups/{signup_id}", dependencies=[Protected])
-async def signup_detail(signup_id: str) -> dict[str, Any]:
+async def signup_detail(signup_id: str, request: Request) -> dict[str, Any]:
     signup = db.get_signup(signup_id)
     if signup is None:
         raise HTTPException(404, "No such signup")
     signup["has_email"] = bool(signup.pop("email_html", None))
+    signup["persona_name"] = run.persona_of(services(request), signup).name
     signup["credits"] = round(db.credits_for(signup_id), 2)
     signup["sandbox_credits"] = round(db.credits_for(signup_id, kind="sandbox"), 2)
     signup["calls"] = db.list_calls(signup_id)

@@ -259,6 +259,43 @@ async def test_no_spec_keeps_the_plain_button(services):
     assert not any("couldn't be made safe" in c["note"] for c in db.list_calls(signup["id"]))
 
 
+async def test_a_message_signup_counts_as_served(services):
+    """Nobody on the Supabase path gets search rows, and the headline numbers must still show."""
+    from app import kpis
+
+    signup = await run(services, with_starter())
+    numbers = kpis.compute()
+    assert numbers["served"] == 1 and numbers["avg_ttfr_s"] is not None
+    assert numbers["credits_per_served"] == round(db.credits_for(signup["id"]), 2)
+    assert numbers["non_empty_rate"] is None, "No search ran, so there's no rate to show"
+
+
+async def test_a_sales_angle_reaches_the_slack_card(services):
+    from app.delivery.slack import blocks
+    from app.llm import LLMReason
+    from app.models import Reason, Evidence
+    from app.pipeline import route
+    from app.models import Company, Decision, Person, Playbook, QueryOutcome, Slots
+
+    cited = Evidence("E1", "company/enrich", "headcount.total", "900", "2026-11-06")
+    decision = Decision(Playbook.MESSAGE, 0.9, [Reason("A fit.", [cited])], Slots(), "llm", sales_angle=Reason("Open on the review.", [cited]))
+    brief = route.build_brief(Person(name="A"), Company(name="Acme"), decision, QueryOutcome(Playbook.MESSAGE, None, []), "a@acme.io")
+    assert "Open on the review." in str(blocks(brief))
+    assert LLMReason(claim="", evidence_ids=[]).claim == ""
+
+
+def test_a_sales_angle_without_real_evidence_is_dropped():
+    from app.llm import LLMReason
+    from app.models import EvidenceTable
+    from app.pipeline.classify import _backed
+
+    table = EvidenceTable()
+    table.add("company/enrich", "headcount.total", "900")
+    assert _backed(LLMReason(claim="Open here.", evidence_ids=["E1"]), table) is not None
+    assert _backed(LLMReason(claim="Open here.", evidence_ids=["E9"]), table) is None
+    assert _backed(LLMReason(claim="", evidence_ids=[]), table) is None
+
+
 def test_a_legal_suffix_stays_out_of_the_button():
     from app.pipeline.profiles import short_name
 

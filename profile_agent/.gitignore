@@ -1,0 +1,4 @@
+# Profiles of real people: never commit them
+output/
+.venv/
+__pycache__/

@@ -288,6 +288,13 @@ Tests passed while these were wrong. We found them by reading real output and ru
 - The button read "Run Acme LLC.'s starter", until we trimmed legal suffixes.
 - Dates displayed as raw JavaScript strings, and "View as another user" had no way back.
 
+### Making the code readable
+- **Problem:** the SQL was one colour, and 6 to 9 lines per starter wrapped mid-statement. The longest was 131 characters where about 77 fit. A sample owner ID on every row was much of that.
+- **Didn't work:** sideways scrolling isn't reliable, because Gmail changes `white-space: pre` to `pre-wrap`. So the lines had to get shorter.
+- **Worked:** our compiler now lays the SQL out in 72 characters or fewer, and breaks long rows between values. Pygments writes the colours inline, and the dark background sits on a table cell, because Outlook renders through Word and ignores padding on a `pre`.
+- **Trade-off:** owner IDs left the emailed SQL, so sample rows have no owner on a real project. The sandbox assigns two sample owners after running that SQL unchanged, and says so.
+- **Not tested:** Outlook itself. Phones still wrap some lines, cleanly, with no sideways scrolling.
+
 ### A bug that looked like a data gap
 One signup seemed to be missed by our name check. It wasn't: the agent's report left the fields blank, and the blanks overwrote what our search had found, which dropped the person to asking. Blanks now keep what we knew, when both found the same person.
 

@@ -35,6 +35,8 @@ For a company whose persona sets `starter: true`, the email carries code the sig
 
 `/sandbox/{token}` runs the emailed SQL unchanged in PGlite, real Postgres with pgvector in the browser. Three buttons each change one thing, and a click is the second run that marks a signup Activated, for no credits. Sample embeddings are a word hash and are labelled that way. A spec we can't make safe drops the starter, and the email goes without it.
 
+The email and the sandbox show the SQL in the same editor-style card. Lines are laid out to fit in 72 characters, and colours are written inline by Pygments (`app/pipeline/highlight.py`), because email clients strip stylesheets. Sample rows have no owner in the SQL people read, and the sandbox gives them two sample owners in a labelled extra step.
+
 ## Gates (run before any paid call)
 - Malformed email: reject with a friendly message.
 - Disposable domain (static list): no credits, human queue.

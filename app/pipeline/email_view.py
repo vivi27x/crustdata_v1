@@ -7,6 +7,7 @@ from urllib.parse import urlparse
 
 from app.models import Decision, Evidence, Pick
 from app.personas import VendorPersona
+from app.pipeline import highlight
 
 ACCENT = "#5546e8"
 INK = "#0f1020"
@@ -75,7 +76,8 @@ def _starter_block(persona: VendorPersona, starter: dict[str, Any] | None) -> di
     needs_project = f"\n\n-- These lines need a {persona.name} project.\n{project_only}" if project_only else ""
     mcp = persona.service("mcp")
     return {
-        "sql": starter["sql"] + needs_project,
+        "file": f"{starter['table']}.sql",
+        "sql": highlight.sql(starter["sql"] + needs_project),
         "prompt": starter["mcp_prompt"],
         "mcp_url": mcp.url if mcp else "",
     }
@@ -106,5 +108,6 @@ def feature_match(
         "cite": citations(decision),
         "cta": _call_to_action(persona, starter, sandbox_url),
         "starter": _starter_block(persona, starter),
+        "sandbox_url": sandbox_url,
         "intent_url": intent_url,
     }

@@ -161,6 +161,7 @@ async function start() {
   state.db = new PGlite({ extensions: { vector } });
   await state.db.exec(starter.bootstrap);
   await state.db.exec(starter.sql); // The same text as the email.
+  await state.db.query(starter.assign_owners);
   await embedNewRows();
   await signIn(starter.user);
   const { rows } = await read();

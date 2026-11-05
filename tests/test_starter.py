@@ -1,6 +1,8 @@
 """Claude proposes a table and our code writes the SQL, so a bad proposal can't reach anyone."""
 
 import json
+import re
+from html import unescape
 
 import pytest
 from fastapi.testclient import TestClient
@@ -11,12 +13,17 @@ from app.llm import LLMOutput, output_schema, system_prompt
 from app.main import app
 from app.models import StarterSpec, Status
 from app.personas import load_personas
-from app.pipeline import email_view, starter
+from app.pipeline import email_view, highlight, starter
 from app.pipeline.run import process_signup, run_pill  # noqa: F401
 from tests.test_supabase import StubLLM, output
 
 SUPABASE = load_personas()["supabase"]
 CRUSTDATA = load_personas()["crustdata"]
+
+
+def plain(html):
+    """What a reader sees and copies: the code without its colour tags."""
+    return unescape(re.sub(r"<[^>]+>", "", str(html)))
 
 
 def spec(**changes):
@@ -64,7 +71,7 @@ def test_each_pick_adds_its_lines(pick, present):
     assert present not in build(picks=())["sql"]
 
 
-@pytest.mark.parametrize("pick,present", [("queues", "pgmq.create('acme_tickets_jobs')"), ("cron", "cron.schedule('acme_tickets_nightly'")])
+@pytest.mark.parametrize("pick,present", [("queues", "pgmq.create('acme_tickets_jobs')"), ("cron", "'acme_tickets_nightly', '0 3 * * *'")])
 def test_lines_that_need_a_real_project_stay_out_of_the_sandbox_sql(pick, present):
     built = build(picks=(pick,))
     assert present in built["project_only_sql"]
@@ -143,9 +150,38 @@ def test_the_last_row_is_held_back_for_the_add_a_row_button():
     assert "Dark mode" in pill["sql"]
 
 
-def test_row_owners_differ_so_the_policy_shows_something():
-    sql = build()["sql"]
-    assert sql.count(starter.FIRST_USER) == 3 and sql.count(starter.OTHER_USER) == 1
+def test_sample_owners_stay_out_of_the_code_people_read():
+    built = build()
+    assert starter.FIRST_USER not in built["sql"] and starter.OTHER_USER not in built["sql"]
+    assert "owner_id uuid default auth.uid()" in built["sql"], "Sample rows have no owner, so it can't be required"
+
+
+def test_the_sandbox_gives_sample_rows_two_owners_so_the_policy_shows_something():
+    update = build()["assign_owners"]
+    assert starter.FIRST_USER in update and starter.OTHER_USER in update
+
+
+@pytest.mark.parametrize("picks", [(), ("vector",), ("vector", "realtime", "queues", "cron")], ids=["plain", "vector", "everything"])
+def test_every_line_fits_the_code_block(picks):
+    table = "a_rather_long_company_name_tickets"
+    built = build(picks=picks, table=table)
+    for line in f"{built['sql']}\n{built['project_only_sql']}".split("\n"):
+        assert len(line) <= starter.MAX_LINE, line
+
+
+def test_a_long_row_breaks_between_values_and_stays_valid():
+    columns = [{"name": f"note_{word}", "type": "text"} for word in ("one", "two", "three", "four")]
+    value = "A sample value here"
+    rows = [[f"{value} {i}" for i in range(4)] for _ in range(5)]
+    sql = build(columns=columns, rows=rows)["sql"]
+    assert f"'{value} 0', '{value} 1',\n   '{value} 2'" in sql
+    assert all(len(line) <= starter.MAX_LINE for line in sql.split("\n"))
+
+
+def test_a_long_purpose_wraps_as_comments():
+    purpose = "Customer accounts with their deployment details and renewal dates across every region we serve"
+    lines = build(purpose=purpose)["sql"].split("\n")
+    assert all(line.startswith("--") for line in lines[:4])
 
 
 def test_three_pills_with_vector():
@@ -236,13 +272,30 @@ async def test_the_email_carries_the_starter_and_the_sandbox_link(services):
     html = signup["email_html"]
     assert signup["starter"]["table"] == "acme_tickets"
     assert f"/sandbox/{signup['sandbox_token']}" in html
-    assert "create table acme_tickets" in html
+    assert "create table acme_tickets" in plain(html)
     assert "s starter in your browser" in html
+    assert "acme_tickets.sql" in html and "Run it live" in html
 
 
 async def test_the_email_and_the_sandbox_run_the_same_sql(services):
     signup = await run(services, with_starter())
-    assert signup["starter"]["sql"].replace("'", "&#39;").replace('"', "&#34;").replace(">", "&gt;").replace("<", "&lt;") in signup["email_html"]
+    assert signup["starter"]["sql"] in plain(signup["email_html"])
+
+
+def test_colouring_never_changes_the_code():
+    sql = build(picks=("vector", "realtime"))["sql"]
+    assert plain(highlight.sql(sql)) == sql
+
+
+def test_the_code_is_coloured_inline_because_email_clients_strip_stylesheets():
+    html = str(highlight.sql("select 1 from t -- note"))
+    assert 'style="color: #A5B4FC"' in html and "class=" not in html
+
+
+def test_a_sample_value_cant_become_html():
+    rows = [["<script>alert(1)</script>", "1", "true"], *spec().model_dump()["rows"][1:]]
+    html = str(highlight.sql(build(rows=rows)["sql"]))
+    assert "<script>" not in html and "&lt;script&gt;" in html
 
 
 async def test_a_bad_spec_still_sends_the_email_without_code(services):

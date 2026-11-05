@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import datetime as dt
 import re
+import textwrap
 from typing import Any
 
 from app.models import COLUMN_TYPES, StarterColumn, StarterSpec
@@ -34,8 +35,9 @@ MIN_ROWS, MAX_SEEDS = 3, 4
 MAX_TEXT = 160
 MAX_PHRASE = 60
 MAX_PILLS = 3
+MAX_LINE = 72  # What fits in the email's code block without wrapping.
 
-# Sample owners, so row-level security has someone to tell apart.
+# Sample owners, so row-level security has someone to tell apart. Only the sandbox uses these.
 FIRST_USER = "00000000-0000-4000-8000-00000000000a"
 OTHER_USER = "00000000-0000-4000-8000-00000000000b"
 
@@ -125,10 +127,29 @@ def _values(row: list[str]) -> str:
     return ", ".join(row)
 
 
+def _fit(*parts: str) -> str:
+    """One line if it fits, otherwise a line for each part."""
+    line = " ".join(parts)
+    return line if len(line) <= MAX_LINE else "\n  ".join(parts)
+
+
+def _wrapped(values: list[str], indent: str) -> str:
+    """Comma-separated, breaking only between values, so a string is never cut in two."""
+    lines = [""]
+    for value in values:
+        joined = f"{lines[-1]}, {value}" if lines[-1] else value
+        if lines[-1] and len(indent + joined) > MAX_LINE - 2:  # Room for the closing "),".
+            lines[-1] += ","
+            lines.append(value)
+        else:
+            lines[-1] = joined
+    return f"\n{indent}".join(lines)
+
+
 def _table_sql(table: str, columns: list[StarterColumn], vector: bool) -> str:
     lines = [
         "  id bigint generated always as identity primary key",
-        "  owner_id uuid not null default auth.uid()",
+        "  owner_id uuid default auth.uid()",
         *(f"  {c.name} {c.type} not null" for c in columns),
         *(["  embedding vector(1536)"] if vector else []),
         "  created_at timestamptz not null default now()",
@@ -139,39 +160,52 @@ def _table_sql(table: str, columns: list[StarterColumn], vector: bool) -> str:
 
 def _policy_sql(table: str) -> str:
     return (
-        f"alter table {table} enable row level security;\n"
-        f'create policy "owners manage their rows" on {table} for all to authenticated\n'
-        "  using (owner_id = auth.uid()) with check (owner_id = auth.uid());"
+        _fit(f"alter table {table}", "enable row level security;") + "\n"
+        'create policy "owners manage their rows"\n'
+        f"  on {table} for all to authenticated\n"
+        "  using (owner_id = auth.uid())\n"
+        "  with check (owner_id = auth.uid());"
     )
 
 
 def _match_sql(table: str) -> str:
     return (
-        f"create function match_{table}(query_embedding vector(1536), match_count int default 5)\n"
-        f"returns setof {table} language sql stable as $$\n"
-        f"  select * from {table} where embedding is not null\n"
-        "  order by embedding <=> query_embedding limit match_count;\n"
+        f"create function match_{table}(\n"
+        "  query_embedding vector(1536),\n"
+        "  match_count int default 5\n"
+        ")\n"
+        + _fit(f"returns setof {table}", "language sql stable as $$") + "\n"
+        f"  select * from {table}\n"
+        "  where embedding is not null\n"
+        "  order by embedding <=> query_embedding\n"
+        "  limit match_count;\n"
         "$$;"
     )
 
 
 def _seed_sql(table: str, columns: list[StarterColumn], seeds: list[list[str]]) -> str:
-    names = ", ".join(column.name for column in columns)
-    owners = [FIRST_USER] * (len(seeds) - 1) + [OTHER_USER]
-    values = ",\n".join(f"  ('{owner}', {_values(row)})" for owner, row in zip(owners, seeds))
-    return f"insert into {table} (owner_id, {names}) values\n{values};"
+    names = _wrapped([column.name for column in columns], "   ")
+    values = ",\n".join(f"  ({_wrapped(row, '   ')})" for row in seeds)
+    return f"insert into {table}\n  ({names})\nvalues\n{values};"
+
+
+def _heading(company: str, vendor: str, purpose: str) -> str:
+    title = f"{vendor} starter for {company}" if company else f"{vendor} starter"
+    lines = [title, *textwrap.wrap(purpose, MAX_LINE - 3), "Sample rows are invented, and have no owner until you set one."]
+    return "\n".join(f"-- {line}" for line in lines)
 
 
 def _sql(company: str, vendor: str, purpose: str, table: str, columns: list[StarterColumn], seeds: list[list[str]], picks: set[str]) -> str:
     vector = "vector" in picks
-    title = f"{vendor} starter for {company}" if company else f"{vendor} starter"
+    realtime = _fit("alter publication supabase_realtime", f"add table {table};")
+    index = _fit(f"create index on {table}", "using hnsw (embedding vector_cosine_ops);")
     parts = [
-        f"-- {title}: {purpose}\n-- Sample rows are invented.",
+        _heading(company, vendor, purpose),
         *(["create extension if not exists vector;"] if vector else []),
         _table_sql(table, columns, vector),
-        *([f"create index on {table} using hnsw (embedding vector_cosine_ops);"] if vector else []),
+        *([index] if vector else []),
         _policy_sql(table),
-        *([f"alter publication supabase_realtime add table {table};"] if "realtime" in picks else []),
+        *([realtime] if "realtime" in picks else []),
         *([_match_sql(table)] if vector else []),
         _seed_sql(table, columns, seeds),
     ]
@@ -186,7 +220,7 @@ def _project_only_sql(table: str, picks: set[str]) -> str:
     if "cron" in picks:
         parts.append(
             "create extension if not exists pg_cron;\n"
-            f"select cron.schedule('{table}_nightly', '0 3 * * *', $$vacuum analyze {table}$$);"
+            f"select cron.schedule(\n  '{table}_nightly', '0 3 * * *',\n  $$vacuum analyze {table}$$\n);"
         )
     return "\n\n".join(parts)
 
@@ -293,6 +327,10 @@ def compile_starter(
         "vector": vector,
         "realtime": "realtime" in chosen,
         "bootstrap": BOOTSTRAP,
+        "assign_owners": (  # The last sample row goes to the second user, so the policy has something to hide.
+            f"update {table} set owner_id = case when id = (select max(id) from {table}) "
+            f"then '{OTHER_USER}'::uuid else '{FIRST_USER}'::uuid end"
+        ),
         "user": FIRST_USER,
         "search": search,
         "read": read,

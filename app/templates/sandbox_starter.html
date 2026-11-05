@@ -35,20 +35,26 @@
   {% if starter.vector %}<p class="starter-note" id="embedding-note" hidden>The embeddings here are a simple word hash, so this runs without an AI key. It matches shared words, not meaning. Use your own model's embeddings for real semantic search.</p>{% endif %}
 
   <h2>The code that just ran</h2>
-  <p class="starter-note">Exactly what's in your email, and ready for the {{ vendor }} SQL editor.{% if starter.realtime %} The Realtime line runs here too, but only a real project streams changes.{% endif %}</p>
-  <div class="code-tabs"><button class="copy" data-copy="code-sql">Copy</button></div>
-  <pre class="code" id="code-sql">{{ starter.sql }}</pre>
+  <p class="starter-note">Exactly what's in your email, and ready for the {{ vendor }} SQL editor. Here, we then give the sample rows two sample owners, so the policy has someone to tell apart.{% if starter.realtime %} The Realtime line runs here too, but only a real project streams changes.{% endif %}</p>
+  <div class="code-card">
+    <div class="code-bar"><span>{{ starter.table }}.sql</span><button class="copy" data-copy="code-sql">Copy</button></div>
+    <pre class="code sql" id="code-sql">{{ sql_html }}</pre>
+  </div>
 
   {% if starter.project_only_sql %}
   <h2>Skipped here</h2>
   <p class="starter-note">These lines need extensions this browser Postgres doesn't have. They're for a real {{ vendor }} project.</p>
-  <pre class="code" id="code-project">{{ starter.project_only_sql }}</pre>
+  <div class="code-card">
+    <pre class="code sql" id="code-project">{{ project_html }}</pre>
+  </div>
   {% endif %}
 
   <h2>Or ask your AI editor</h2>
   <p class="starter-note">With the {{ vendor }} MCP server connected, paste this.</p>
-  <div class="code-tabs"><button class="copy" data-copy="code-mcp">Copy</button></div>
-  <pre class="code wrap" id="code-mcp">{{ starter.mcp_prompt }}</pre>
+  <div class="code-card">
+    <div class="code-bar"><span>Prompt</span><button class="copy" data-copy="code-mcp">Copy</button></div>
+    <pre class="code sql wrap" id="code-mcp">{{ starter.mcp_prompt }}</pre>
+  </div>
 </main>
 <script id="starter" type="application/json">{{ starter|tojson }}</script>
 <script type="module" src="/static/sandbox_starter.js"></script>

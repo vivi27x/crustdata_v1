@@ -65,7 +65,7 @@ starter: a small Postgres table this person could run today, as the first thing 
 - table: snake_case, starting with a short form of their company's name, such as acme_tickets.
 - purpose: what the table holds, in under 12 words. Claim nothing about their product.
 - columns: 2 to 6, snake_case, each with a type. At least one must be text. Never include id, owner_id, created_at or embedding: we add those.
-- rows: 5 rows of invented sample data, one string per column, in column order. Keep each value short. Dates are YYYY-MM-DD and booleans are true or false. Never use a real person's name, a real customer, an email address, a phone number, or anything from their profile.
+- rows: 5 rows of invented sample data, one string per column, in column order. Keep text values under 28 characters. Dates are YYYY-MM-DD and booleans are true or false. Never use a real person's name, a real customer, an email address, a phone number, or anything from their profile.
 - search: a short phrase someone would search for, using words from the first row's text columns.
 - other_search: a different short phrase, using words from another row's text columns."""
 

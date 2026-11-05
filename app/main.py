@@ -23,7 +23,7 @@ from app.config import get_settings
 from app.delivery import snippets
 from app.delivery.slack import blocks as slack_blocks
 from app.models import Status
-from app.pipeline import run
+from app.pipeline import highlight, run
 from app.services import Services, build_services
 
 BASE = Path(__file__).resolve().parent
@@ -270,6 +270,8 @@ async def sandbox(token: str, request: Request) -> HTMLResponse:
         return templates.TemplateResponse(request, "sandbox_starter.html", {
             "token": token, "starter": signup["starter"], "vendor": persona.name, "sample": persona.sample,
             "activated": bool(signup.get("activated_at")),
+            "sql_html": highlight.sql(signup["starter"]["sql"]),
+            "project_html": highlight.sql(signup["starter"]["project_only_sql"]),
         })
     request_info = signup["request"]
     context = {

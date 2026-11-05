@@ -118,6 +118,14 @@ class Reason:
 
 
 @dataclass
+class Pick:
+    """A service Claude chose for this person, and why."""
+
+    service: str
+    reason: Reason
+
+
+@dataclass
 class Person:
     status: str = "not_found"  # matched | not_found | redacted | unavailable
     confidence: float = 0.0
@@ -189,6 +197,8 @@ class Decision:
     decided_by: str  # "rules" | "llm" | "rules-fallback" | "intent"
     segment: str = ""  # The persona's segment id.
     opening: Reason | None = None  # Claude's first lines, with their citations.
+    subject: str = ""
+    picks: list[Pick] = field(default_factory=list)
 
 
 @dataclass

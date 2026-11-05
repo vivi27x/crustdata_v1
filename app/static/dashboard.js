@@ -243,7 +243,8 @@ function renderWhyTab(signup) {
   if (signup.profile_report) {
     const meta = signup.profile_meta || {};
     const section = el("section", "why-section");
-    section.append(el("h3", "", `Profile report: ${meta.status}, ${meta.confidence}, ${meta.credits} credits`));
+    section.append(el("h3", "", `Profile report: ${meta.status}, ${meta.credits} credits`));
+    if (meta.matched_on) section.append(el("p", "cite", `Matched on: ${meta.matched_on}`));
     section.append(el("p", "cite", `Tools used: ${(meta.tools || []).join(", ")}`));
     const details = el("details");
     details.append(el("summary", "", "Full report"), el("pre", "report-text", signup.profile_report));

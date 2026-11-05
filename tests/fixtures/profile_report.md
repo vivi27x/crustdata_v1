@@ -1,14 +1,8 @@
 ---
 schema: "user-profile/v1"
-status: "resolved"
 email: "noor_khan@hirefast.in"
 name_given: "Noor Khan"
-generated_at: "2026-11-06T01:19:17+0530"
-run_id: "20261106-011623-abc123"
-crustdata_credits: 7.42
-tools_used: ["company_identify", "email_lookup", "person_search", "web_fetch"]
-confidence: "confirmed"
-resolved_name: "Noor Ahmed"
+name: "Noor Ahmed"
 crustdata_person_id: "9010"
 linkedin_url: "https://example.com/profiles/noor-ahmed"
 github_url: ""
@@ -26,14 +20,7 @@ persona: "Engineering Manager at HireFast, a recruiting startup, working on matc
 
 Everyone in this file is invented. It has the shape of a real report.
 
-## Identity proof
-
-- 40 GitHub commits were authored with noor_khan@hirefast.in under login 'noor-a'. [email_lookup · github.commits_by_this_email · 2026-06-08; web_fetch · https://api.github.com/users/noor-a · 2026-06-08]
-- Crustdata lists a current role at HireFast whose domain matches the email. [person_search · experience.employment_details.current[0]; company_identify · basic_info.primary_domain = hirefast.in]
-
-## Namesakes ruled out
-
-- Noor Ahmed (Crustdata 111), accountant at Acme Ledger in Pune. Has no HireFast affiliation. [person_search · basic_profile.name = Noor Ahmed]
+Matched on: Crustdata person 9010, Noor Ahmed, whose employer's domain matches the email.
 
 ## Current role
 
@@ -51,6 +38,7 @@ Everyone in this file is invented. It has the shape of a real report.
 ## Education
 
 - BS in Computer Science, Invented Institute. [person_search · education.schools[0]]
+- 40 commits authored with noor_khan@hirefast.in on the matching service. [https://github.com/noor-a]
 
 ## Online presence
 
@@ -58,7 +46,8 @@ Everyone in this file is invented. It has the shape of a real report.
 
 ## Recent activity
 
-- Spoke at a recruiting summit on 2026-10-01. [web_search · https://example.com/summit · 2026-10-01]
+- Spoke at a recruiting summit on 2026-10-01. [https://example.com/summit · 2026-10-01]
+- Nothing found
 
 ## Conflicts and caveats
 
@@ -68,6 +57,9 @@ Everyone in this file is invented. It has the shape of a real report.
 
 - No Gravatar profile for this email. [email_lookup · gravatar]
 
-## Not collected
+## Crustdata APIs used
 
-- Contact details (emails, phone numbers) are never collected.
+| Endpoint | Requests | Credits |
+|---|---|---|
+| `/person/search` | 2 | 7.42 |
+| `/company/enrich` | called | 0 (free, refused or empty) |

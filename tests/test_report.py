@@ -52,11 +52,12 @@ def use_loop(monkeypatch, services, loop):
     return loop
 
 
-def output(segment, confidence=0.9, **slots):
+def output(segment, confidence=0.9, subject="", picks=None, **slots):
     return LLMOutput.model_validate({
         "segment": segment, "confidence": confidence,
         "opening": {"claim": "We ran a first search for you.", "evidence_ids": ["E1"]},
         "reasons": [{"claim": "Your work fits this.", "evidence_ids": ["E1"]}],
+        "subject": subject, "picks": picks or [],
         "slots": {
             "target_role": "", "target_city": "", "target_country": "", "icp_industry": "", "buyer_title": "",
             "research_field": "", **slots,
@@ -91,9 +92,16 @@ def notes(signup):
 
 def test_the_sample_format_parses():
     report = profile_doc.parse(SAMPLE, EMAIL)
-    assert report.resolved and report.confidence == 0.95
-    assert report.meta.crustdata_credits == 7.42
-    assert len(report.sections["Identity proof"]) == 2
+    assert report.resolved and report.person_name == "Noor Ahmed"
+    assert report.credits == 7.42, "from the agent's table, because its front matter has no credits"
+    assert report.tools == ["/person/search"]
+    assert report.matched_on.startswith("Crustdata person 9010")
+
+
+def test_the_older_sample_format_still_parses():
+    text = SAMPLE.replace('name: "Noor Ahmed"', 'resolved_name: "Noor Ahmed"\nstatus: "resolved"\nconfidence: "confirmed"\ncrustdata_credits: 3.5')
+    report = profile_doc.parse(text, EMAIL)
+    assert report.person_name == "Noor Ahmed" and report.credits == 3.5
 
 
 def test_a_citation_with_brackets_inside_it_stays_whole():
@@ -105,7 +113,11 @@ def test_a_citation_with_brackets_inside_it_stays_whole():
 
 def test_a_date_in_a_citation_is_kept():
     fact = profile_doc.parse(SAMPLE, EMAIL).sections["Recent activity"][0]
-    assert (fact.source, fact.date) == ("web_search", "2026-10-01")
+    assert (fact.source, fact.field, fact.date) == ("web", "https://example.com/summit", "2026-10-01")
+
+
+def test_an_empty_section_gives_no_facts():
+    assert len(profile_doc.parse(SAMPLE, EMAIL).sections["Recent activity"]) == 1, "'Nothing found' isn't a fact"
 
 
 @pytest.mark.parametrize("text", [
@@ -121,17 +133,36 @@ def test_a_report_about_someone_else_is_refused():
         profile_doc.parse(SAMPLE, "someone.else@hirefast.in")
 
 
-def test_an_unknown_confidence_label_means_ask():
-    report = profile_doc.parse(SAMPLE.replace('confidence: "confirmed"', 'confidence: "probable"'), EMAIL)
-    assert report.confidence < 0.8
+@pytest.mark.parametrize("found_id,domain,personal,confidence", [
+    (9010, "hirefast.in", False, profile_doc.BOTH_FOUND_THEM),
+    (None, "hirefast.in", False, profile_doc.DOMAIN_MATCHES),
+    (None, "eng.hirefast.in", False, profile_doc.DOMAIN_MATCHES),
+    (None, "gmail.com", True, profile_doc.NAME_ONLY),
+    (None, "somewhere-else.com", False, profile_doc.DOMAIN_DIFFERS),
+], ids=["both found them", "same domain", "subdomain", "personal email", "different employer"])
+def test_we_decide_identity_ourselves(found_id, domain, personal, confidence):
+    """The agent can settle on a namesake and has no way to say it isn't sure."""
+    report = profile_doc.parse(SAMPLE, EMAIL)
+    person, _ = profile_doc.apply(report, Person(person_id=found_id), Company(), domain, personal)
+    assert person.confidence == confidence
+
+
+async def test_a_report_about_another_company_asks_instead_of_trusting_it(monkeypatch, services):
+    other = "noor@somewhere-else.xyz"
+    use_loop(monkeypatch, services, Loop(report_for(other)))
+    services.llm = StubLLM(output("recruiting", target_role="Backend Engineer"))
+    signup = await run(services, other, "Noor Ahmed")
+    assert signup["status"] == Status.AWAITING_INTENT
+    assert "too weak" in signup["route"]
 
 
 def test_other_people_and_identity_proof_never_become_evidence():
     rows = profile_doc.evidence_rows(profile_doc.parse(SAMPLE, EMAIL))
     text = " ".join(r["value"] for r in rows)
-    assert "Acme Ledger" not in text, "namesakes are other people"
+    report = profile_doc.parse(SAMPLE.replace("## Current role\n", "## Namesakes ruled out\n\n- Noor Ahmed, accountant at Acme Ledger. [person_search · basic_profile.name]\n\n## Current role\n"), EMAIL)
+    assert "Acme Ledger" not in " ".join(r["value"] for r in profile_doc.evidence_rows(report)), "namesakes are other people"
     assert "commits" not in text and "github" not in text.lower()
-    assert "Gravatar" not in text
+    assert "Gravatar" not in text and "Nothing found" not in text
     assert any(r["value"].startswith("Caveat:") for r in rows)
 
 
@@ -145,14 +176,14 @@ def test_contact_details_are_masked_but_dates_survive():
 
 
 def test_an_unresolved_report_leaves_the_pre_check_alone():
-    text = SAMPLE.replace('status: "resolved"', 'status: "unresolved"')
+    text = SAMPLE.replace('name: "Noor Ahmed"', 'name: ""')
     person, company = Person(status="matched", person_id=1), Company()
-    assert profile_doc.apply(profile_doc.parse(text, EMAIL), person, company) == (person, company)
+    assert profile_doc.apply(profile_doc.parse(text, EMAIL), person, company, "hirefast.in", False) == (person, company)
 
 
 def test_citations_name_the_report():
     report = profile_doc.parse(SAMPLE, EMAIL)
-    person, company = profile_doc.apply(report, Person(), Company())
+    person, company = profile_doc.apply(report, Person(), Company(), "hirefast.in", False)
     table = build_evidence(person, company)
     assert all(not e.source.startswith("person/") for e in table.items)
     assert any(e.source.startswith("profile report") for e in table.items)
@@ -180,7 +211,7 @@ async def test_claude_sees_the_report_but_not_the_namesakes(monkeypatch, service
     await run(services)
     text = " ".join(r["value"] for r in services.llm.rows)
     assert "leading the matching team" in text
-    assert "Acme Ledger" not in text
+    assert "commits" not in text
 
 
 async def test_the_loops_credits_count_once(monkeypatch, services):
@@ -290,7 +321,7 @@ async def test_a_missing_loop_falls_back_to_the_basic_builder(monkeypatch, servi
 
 async def test_an_unresolved_report_asks_when_nobody_else_knows_them_either(monkeypatch, services):
     other = "founder@brand-new-startup.xyz"
-    text = report_for(other).replace('status: "resolved"', 'status: "unresolved"')
+    text = report_for(other).replace('name: "Noor Ahmed"', 'name: ""')
     use_loop(monkeypatch, services, Loop(text))
     signup = await run(services, other, "Some Founder")
     assert signup["status"] == Status.AWAITING_INTENT

@@ -38,7 +38,7 @@ def plain_text(html: str) -> str:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("report", type=Path)
-    parser.add_argument("--persona", default="crustdata")
+    parser.add_argument("--persona", default=os.environ.get("VENDOR_PERSONA", "supabase"))
     args = parser.parse_args()
 
     OUT.mkdir(parents=True, exist_ok=True)
@@ -119,6 +119,9 @@ def main() -> None:
         print(f"  opening kept: {bool(decision.get('opening'))}")
         for reason in decision.get("reasons", []):
             print(f"  reason: {reason['claim']} {[c['id'] for c in reason['citations']]}")
+        print(f"  subject: {decision.get('subject')}")
+        for pick in decision.get("picks", []):
+            print(f"  pick: {pick['service']}: {pick['claim']} {[c['id'] for c in pick['citations']]}")
         print(f"  slots: { {k: v for k, v in (decision.get('slots') or {}).items() if v} }")
         print("\n== Searches")
         for attempt in result.get("attempts") or []:

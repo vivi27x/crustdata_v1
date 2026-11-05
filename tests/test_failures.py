@@ -308,7 +308,7 @@ class FakeAnthropic:
 
 
 GOOD = LLMOutput.model_validate({
-    "segment": "recruiting", "confidence": 0.9, "opening": {"claim": "", "evidence_ids": []},
+    "segment": "recruiting", "confidence": 0.9, "opening": {"claim": "", "evidence_ids": []}, "subject": "", "picks": [],
     "reasons": [{"claim": "You are hiring engineers.", "evidence_ids": ["E1"]}],
     "slots": {"target_role": "Senior Backend Engineer", "target_city": "Bengaluru", "target_country": "India",
               "icp_industry": "", "buyer_title": "", "research_field": ""},
@@ -358,7 +358,7 @@ async def test_llm_outage_falls_back_to_rules_and_still_delivers(services):
 async def test_invented_citations_are_dropped(services):
     """Judges' second question: a claim with no real source must not reach anyone."""
     hallucinated = LLMOutput.model_validate({
-        "segment": "recruiting", "confidence": 0.95, "opening": {"claim": "", "evidence_ids": []},
+        "segment": "recruiting", "confidence": 0.95, "opening": {"claim": "", "evidence_ids": []}, "subject": "", "picks": [],
         "reasons": [{"claim": "They raised $50M last week.", "evidence_ids": ["E99"]}],
         "slots": {"target_role": "", "target_city": "", "target_country": "", "icp_industry": "", "buyer_title": "", "research_field": ""},
     }).model_dump_json()
@@ -370,7 +370,7 @@ async def test_invented_citations_are_dropped(services):
 
 async def test_one_invented_id_in_a_reason_drops_that_reason(services):
     mixed = LLMOutput.model_validate({
-        "segment": "recruiting", "confidence": 0.95, "opening": {"claim": "", "evidence_ids": []},
+        "segment": "recruiting", "confidence": 0.95, "opening": {"claim": "", "evidence_ids": []}, "subject": "", "picks": [],
         "reasons": [
             {"claim": "Your work centres on hiring.", "evidence_ids": ["E1"]},
             {"claim": "They raised $50M last week.", "evidence_ids": ["E1", "E99"]},
@@ -387,7 +387,7 @@ async def test_one_invented_id_in_a_reason_drops_that_reason(services):
 
 async def test_model_cannot_pick_a_recruiter_role_as_the_target(services):
     output = LLMOutput.model_validate({
-        "segment": "recruiting", "confidence": 0.9, "opening": {"claim": "", "evidence_ids": []},
+        "segment": "recruiting", "confidence": 0.9, "opening": {"claim": "", "evidence_ids": []}, "subject": "", "picks": [],
         "reasons": [{"claim": "You are hiring.", "evidence_ids": ["E1"]}],
         "slots": {"target_role": "Senior Recruiter", "target_city": "", "target_country": "India",
                   "icp_industry": "", "buyer_title": "", "research_field": ""},

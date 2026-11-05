@@ -9,11 +9,13 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from app.config import Settings
 from app.delivery import snippets
+from app.pipeline.email_view import S, feature_match
 from app.personas import VendorPersona
 from app.models import Decision, Playbook, QueryOutcome
 
 TEMPLATES = Path(__file__).resolve().parent.parent / "templates"
 env = Environment(loader=FileSystemLoader(TEMPLATES), autoescape=select_autoescape(["html"]))
+env.globals["S"] = S
 
 PUBLIC_ROW_KEYS = ("name", "title", "company", "url")
 COLUMNS = {
@@ -90,19 +92,8 @@ def relaxed_note(outcome: QueryOutcome) -> str:
 def render_message(
     settings: Settings, decision: Decision, persona: VendorPersona, intent_token: str
 ) -> tuple[str, str]:
-    segment = persona.segment(decision.segment)
-    subject = f"Your best first step with {persona.name}"
-    html = env.get_template("email/message.html").render(
-        vendor=persona.name,
-        headline=subject,
-        opening=decision.opening.to_dict() if decision.opening else None,
-        first_value=segment.first_value if segment else "",
-        cta_label=segment.cta_label if segment else "",
-        cta_url=segment.cta_url if segment else "",
-        reasons=[r.to_dict() for r in decision.reasons],
-        intent_url=f"{settings.app_base_url}/intent/{intent_token}",
-    )
-    return subject, html
+    context = feature_match(decision, persona, f"{settings.app_base_url}/intent/{intent_token}")
+    return context["hero"]["title"], env.get_template("email/t7_feature_match.html").render(**context)
 
 
 def render_results(
@@ -129,10 +120,15 @@ def render_results(
 def render_intent(settings: Settings, intent_token: str, persona: VendorPersona) -> tuple[str, str]:
     subject = f"What are you building with {persona.name}?"
     base = f"{settings.app_base_url}/intent/{intent_token}"
-    html = env.get_template("email/intent.html").render(
-        vendor=persona.name,
-        runs_searches=persona.runs_searches,
-        options=[(label, f"{base}?choice={key}") for key, label in persona.buttons().items()],
+    line = (
+        f"Pick one and we'll run your first {persona.name} search for you, with the results and the code."
+        if persona.runs_searches else f"Pick one and we'll show you the best way to start with {persona.name}."
+    )
+    options = [
+        {"label": s.label, "hint": s.hint, "url": f"{base}?choice={s.id}"} for s in persona.segments if s.button
+    ]
+    html = env.get_template("email/t6_ask_intent.html").render(
+        vendor=persona.name, sample=persona.sample, line=line, options=options
     )
     return subject, html
 

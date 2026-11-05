@@ -29,7 +29,8 @@
       "look_for": "They hire or source people as their job: recruiters, talent teams, staffing agencies, or a company with many open roles of its own.",
       "first_value": "Real candidates for a role they have open, with the code that found them.",
       "playbook": "recruiting",
-      "sales_alert": true
+      "sales_alert": true,
+      "hint": "We'll find real candidates for a role."
     },
     {
       "id": "gtm",
@@ -37,21 +38,24 @@
       "look_for": "Their own job is selling or owning revenue: sales, RevOps, growth, business development, AI SDR builders, and founders or leaders of companies that sell to businesses, including those selling to recruiters or HR teams.",
       "first_value": "Real buyers at companies that fit their market, with the code that found them.",
       "playbook": "gtm",
-      "sales_alert": true
+      "sales_alert": true,
+      "hint": "We'll find real buyers in your market."
     },
     {
       "id": "builder",
       "label": "Building a product",
       "look_for": "Their own role is technical: engineers, technical founders and data teams building software, data products or AI agents, who would call an API. Judge by their role, not by what their company sells.",
       "first_value": "A sample of real companies so they can see the data and the code. It's a sample to try the API on, so never call these companies their market, their customers or their users.",
-      "playbook": "builder"
+      "playbook": "builder",
+      "hint": "We'll show you real records and the code."
     },
     {
       "id": "investor",
       "label": "Investing",
       "look_for": "They invest: venture capital, private equity, or a scout at a fund.",
       "first_value": "Founders at fast-growing companies, with the code that found them.",
-      "playbook": "investor"
+      "playbook": "investor",
+      "hint": "We'll find founders worth a look."
     },
     {
       "id": "academic",
@@ -66,7 +70,8 @@
       "label": "Learning or a class project",
       "look_for": "Students and class projects.",
       "first_value": "A guide to the free endpoints.",
-      "playbook": "student"
+      "playbook": "student",
+      "hint": "We'll show you what's free to try."
     }
   ]
 }

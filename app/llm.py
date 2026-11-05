@@ -46,6 +46,25 @@ Slots fill the first search. Fill only what the evidence supports and leave the 
 - research_field: for academic, their field in two to four words."""
 
 
+SERVICE_RULES = """
+
+What {name} offers:
+{services}
+
+picks: the services that would help this person most, best first, three at most. Only pick what their work gives a real reason for, even if that's just one. `why` is one sentence to them on why it suits their work, citing the evidence ids it relies on. Say nothing about a service beyond what's listed here.
+
+subject: a plain subject line under 60 characters, about their work. No hype and no first name."""
+
+NO_SERVICES = "\n\nLeave picks empty and subject as an empty string."
+
+
+def service_rules(persona: VendorPersona) -> str:
+    if not persona.services:
+        return NO_SERVICES
+    services = "\n".join(f"- {s.id}: {s.name}. {s.what} Good for: {s.good_for}" for s in persona.services)
+    return SERVICE_RULES.format(name=persona.name, services=services)
+
+
 def system_prompt(persona: VendorPersona) -> str:
     segments = "\n".join(f"- {s.id}: {s.look_for} A good first message gives them: {s.first_value}" for s in persona.segments)
     opening = OPENING_WITH_SEARCH if persona.runs_searches else OPENING_NO_SEARCH
@@ -60,13 +79,15 @@ Decide which segment this signup belongs to, using only the evidence rows given.
 - unknown: the evidence does not support any of the above.
 
 {RULES}
-{opening}{slots}"""
+{opening}{service_rules(persona)}{slots}"""
 
 
 def output_schema(persona: VendorPersona) -> dict[str, Any]:
     """The enums come from the persona, so the model can't invent a segment or an industry."""
     schema = LLMOutput.model_json_schema()
     schema["properties"]["segment"]["enum"] = persona.segment_ids()
+    if persona.services:
+        schema["$defs"]["LLMPick"]["properties"]["service"]["enum"] = [s.id for s in persona.services]
     if persona.has("gtm"):
         schema["$defs"]["LLMSlots"]["properties"]["icp_industry"]["enum"] = ["", *ICP_INDUSTRIES]
     return schema
@@ -88,12 +109,21 @@ class LLMSlots(BaseModel):
     research_field: str
 
 
+class LLMPick(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    service: str
+    why: str
+    evidence_ids: list[str]
+
+
 class LLMOutput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     segment: str
     confidence: float
     reasons: list[LLMReason]
+    subject: str
     opening: LLMReason
+    picks: list[LLMPick]
     slots: LLMSlots
 
 

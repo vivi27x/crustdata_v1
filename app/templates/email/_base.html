@@ -11,6 +11,7 @@
 <tr><td style="padding:20px 28px 26px;">
 <p style="margin:0;padding-top:16px;border-top:1px solid #e8e7f0;font-size:12px;line-height:1.6;color:#6b6e7b;">
 CrustFlow sent this because you signed up to {{ vendor|default('Crustdata') }}. It uses public business data only.
+{% if sample %}<br>This is a sample for a demo. {{ vendor }} isn't involved and didn't send it.{% endif %}
 {% if unsubscribe_url %}<br>Don't want these emails? <a href="{{ unsubscribe_url }}" style="color:#6b6e7b;">Unsubscribe</a>{% endif %}
 </p>
 </td></tr></table>

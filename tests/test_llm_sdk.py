@@ -28,7 +28,7 @@ def walk_objects(schema):
 async def test_request_shape_on_the_wire(tmp_path):
     seen = {}
     output = {
-        "segment": "gtm", "confidence": 0.8, "opening": {"claim": "", "evidence_ids": []},
+        "segment": "gtm", "confidence": 0.8, "opening": {"claim": "", "evidence_ids": []}, "subject": "", "picks": [],
         "reasons": [{"claim": "You sell.", "evidence_ids": ["E1"]}],
         "slots": {"target_role": "", "target_city": "", "target_country": "", "icp_industry": "SaaS", "buyer_title": "", "research_field": ""},
     }

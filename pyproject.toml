@@ -5,6 +5,7 @@ description = "An agent that does a solutions engineer's job for every self-serv
 requires-python = ">=3.12"
 dependencies = [
     "anthropic>=1.0",
+    "claude-agent-sdk>=0.2.178",
     "email-validator>=2.2",
     "fastapi>=0.115",
     "httpx>=0.27",

@@ -20,11 +20,24 @@ PERSONA_DIR = Path(__file__).resolve().parent
 UNKNOWN = "unknown"
 
 
+class Service(BaseModel):
+    """One thing the vendor offers. Claude picks from these, and the link comes from here, never from Claude."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    name: str
+    what: str
+    good_for: str
+    url: str
+
+
 class Segment(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: str
     label: str  # Shown on the "What are you building?" buttons.
+    hint: str = ""  # One line under the button.
     look_for: str  # Signals in a person's or company's profile that mean this segment.
     first_value: str  # What a useful first message gives them.
     playbook: Playbook = Playbook.MESSAGE
@@ -44,6 +57,10 @@ class VendorPersona(BaseModel):
     not_a_fit: str
     own_domains: list[str]
     competitor_domains: list[str] = []
+    sample: bool = False  # Mimicking a real company for a demo. Emails say so.
+    cta_label: str = ""
+    cta_url: str = ""
+    services: list[Service] = []
     segments: list[Segment]
 
     @model_validator(mode="after")
@@ -55,7 +72,13 @@ class VendorPersona(BaseModel):
             raise ValueError(f"persona {self.id} repeats a segment id")
         if UNKNOWN in ids:
             raise ValueError(f"persona {self.id}: '{UNKNOWN}' is reserved")
+        service_ids = [service.id for service in self.services]
+        if len(service_ids) != len(set(service_ids)):
+            raise ValueError(f"persona {self.id} repeats a service id")
         return self
+
+    def service(self, service_id: str) -> Service | None:
+        return next((s for s in self.services if s.id == service_id), None)
 
     def segment(self, segment_id: str) -> Segment | None:
         return next((s for s in self.segments if s.id == segment_id), None)

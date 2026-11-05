@@ -48,12 +48,12 @@ def agent_note(ctx: RunContext, endpoint: str, note: str) -> None:
 
 def charge_for_report(ctx: RunContext, report: profile_doc.Report, spent_before: float) -> None:
     """The loop may call Crustdata itself. Whatever our client didn't see still counts."""
-    unseen = round(report.meta.crustdata_credits - (ctx.ledger.spent - spent_before), 4)
+    unseen = round(report.credits - (ctx.ledger.spent - spent_before), 4)
     if unseen > 0:
         ctx.ledger.charge(unseen)
         events.publish("call", db.log_call(
             signup_id=ctx.signup_id, kind="crustdata", endpoint="profile report", status=200, credits=unseen,
-            note=f"credits the profile agent spent: {', '.join(report.meta.tools_used) or 'tools not listed'}",
+            note=f"credits the profile agent spent: {', '.join(report.tools) or 'tools not listed'}",
         ))
 
 
@@ -65,7 +65,7 @@ async def read_report(
     Reports are cached, so a rerun is instant and never pays twice. That also lets a demo use a
     report that was built ahead of time.
     """
-    key = f"report:{persona.id}:{email.dedupe_key}"
+    key = f"report:{email.dedupe_key}"  # The research doesn't change per vendor.
     cached = db.cache_get(key)
     spent_before = ctx.ledger.spent
     try:
@@ -82,7 +82,7 @@ async def read_report(
         return None
     charge_for_report(ctx, report, spent_before)
     db.cache_set(key, raw)
-    agent_note(ctx, "profile report", f"report {report.meta.status}, {report.meta.confidence or 'unrated'}")
+    agent_note(ctx, "profile report", f"report {'resolved' if report.resolved else 'unresolved'}: {report.matched_on or 'no match line'}"[:160])
     return report
 
 
@@ -265,6 +265,8 @@ def store_decision(signup_id: str, decision: Decision, evidence: list[Evidence])
             "segment": decision.segment,
             "reasons": [r.to_dict() for r in decision.reasons],
             "opening": decision.opening.to_dict() if decision.opening else None,
+            "subject": decision.subject,
+            "picks": [{"service": p.service, **p.reason.to_dict()} for p in decision.picks],
             "slots": decision.slots.model_dump(),
         },
         evidence=[dataclasses.asdict(e) for e in evidence],
@@ -319,12 +321,12 @@ async def run_signup(s: Services, signup_id: str) -> None:
         set_state(signup_id, Status.RESEARCHING)
         report = await read_report(s, ctx, email, name, persona)
     if report is not None:
-        person, company = profile_doc.apply(report, person, company)
+        person, company = profile_doc.apply(report, person, company, email.domain, gates.is_freemail(email.domain))
         db.update_signup(
             signup_id, profile_report=report.raw,
             profile_meta={
-                "status": report.meta.status, "confidence": report.meta.confidence,
-                "credits": report.meta.crustdata_credits, "tools": report.meta.tools_used,
+                "status": "resolved" if report.resolved else "unresolved", "matched_on": report.matched_on,
+                "credits": report.credits, "tools": report.tools,
             },
         )
         store_identity(signup_id, person, company)

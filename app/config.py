@@ -33,6 +33,7 @@ class Settings(BaseSettings):
     email_from: str = ""
     email_live: bool = False
     email_allowlist: str = ""
+    email_redirect_to: str = ""  # Testing on real profiles: every send goes here instead.
     slack_webhook_url: str = ""
     slack_live: bool = False
 

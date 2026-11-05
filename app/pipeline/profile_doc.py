@@ -20,9 +20,13 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from app.models import Company, Person
 
 SCHEMA = "user-profile/v1"
-RESOLVED = "resolved"
-CONFIDENCE = {"confirmed": 0.95}
-UNSURE = 0.6  # Under match_confidence_min, so an unknown label asks rather than guesses.
+UNRESOLVED = ("unresolved", "not_found", "failed", "error")
+
+# The agent doesn't confirm identity, so these come from what we can check ourselves.
+BOTH_FOUND_THEM = 0.95
+DOMAIN_MATCHES = 0.9
+NAME_ONLY = 0.8
+DOMAIN_DIFFERS = 0.7  # Under match_confidence_min, so we ask rather than risk the wrong person.
 
 EVIDENCE_SECTIONS = (
     "Current role", "Company", "Experience", "Education", "Skills and projects", "Recent activity",
@@ -32,7 +36,9 @@ CAVEATS = "Conflicts and caveats"
 MAX_FACT = 240
 
 SECTION = re.compile(r"^##\s+(.+?)\s*$")
-CITATION = re.compile(r"\s\[(?=[a-z_]+(?:\s·|;|\]))(.*)\]\s*$")
+CITATION = re.compile(r"\s\[(?=[a-z_]+(?:\s·|;|\])|https?://)(.*)\]\s*$")
+MATCHED_ON = re.compile(r"^Matched on:\s*(.+)$", re.M)
+BILLED = re.compile(r"^\|\s*`(/[^`]+)`\s*\|\s*\d+\s*\|\s*([0-9.]+)\s*\|", re.M)
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]*\w")
 PHONE = re.compile(r"(?<![\d-])\+\d[\d\s().-]{7,}\d|\b\d{10}\b")
@@ -46,9 +52,10 @@ class ReportMeta(BaseModel):
     model_config = ConfigDict(extra="ignore", populate_by_name=True)
 
     schema_name: str = Field(alias="schema")
-    status: str
     email: str
+    status: str = ""  # Early reports only: the agent's format has neither of these.
     confidence: str = ""
+    name: str = ""
     resolved_name: str = ""
     crustdata_person_id: str | int | None = None
     crustdata_company_id: str | int | None = None
@@ -76,14 +83,24 @@ class Report:
     meta: ReportMeta
     sections: dict[str, list[Fact]] = field(default_factory=dict)
     raw: str = ""
+    matched_on: str = ""
+    billed: dict[str, float] = field(default_factory=dict)  # Endpoint to credits, from the agent's table.
+
+    @property
+    def person_name(self) -> str:
+        return self.meta.name or self.meta.resolved_name
 
     @property
     def resolved(self) -> bool:
-        return self.meta.status == RESOLVED and bool(self.meta.resolved_name)
+        return bool(self.person_name) and self.meta.status not in UNRESOLVED
 
     @property
-    def confidence(self) -> float:
-        return CONFIDENCE.get(self.meta.confidence, UNSURE)
+    def credits(self) -> float:
+        return self.meta.crustdata_credits or round(sum(self.billed.values()), 4)
+
+    @property
+    def tools(self) -> list[str]:
+        return self.meta.tools_used or list(self.billed)
 
 
 def mask(text: str) -> str:
@@ -98,7 +115,10 @@ def _fact(line: str) -> Fact:
         return Fact(body)
     first = [part.strip() for part in found.group(1).split(";")[0].split("·")]
     date = next((part for part in first if DATE.fullmatch(part)), "")
-    return Fact(body[:found.start()].strip(), first[0], first[1] if len(first) > 1 else "", date)
+    text = body[:found.start()].strip()
+    if first[0].startswith("http"):
+        return Fact(text, "web", first[0], date)
+    return Fact(text, first[0], first[1] if len(first) > 1 else "", date)
 
 
 def _sections(body: str) -> dict[str, list[Fact]]:
@@ -109,7 +129,7 @@ def _sections(body: str) -> dict[str, list[Fact]]:
         if heading:
             current = heading.group(1)
             sections.setdefault(current, [])
-        elif current and line.startswith("- "):
+        elif current and line.startswith("- ") and not line[2:].lower().startswith("nothing found"):
             sections[current].append(_fact(line))
     return sections
 
@@ -128,7 +148,9 @@ def parse(text: str, email: str) -> Report:
         raise ReportError(f"unknown schema {meta.schema_name}")
     if meta.email.strip().lower() != email.strip().lower():
         raise ReportError("the report is about a different email")
-    return Report(meta, _sections(parts[2]), text)
+    matched = MATCHED_ON.search(parts[2])
+    billed = {path: float(credits) for path, credits in BILLED.findall(parts[2])}
+    return Report(meta, _sections(parts[2]), text, mask(matched.group(1).strip())[:200] if matched else "", billed)
 
 
 def _is_personal_trail(fact: Fact) -> bool:
@@ -148,31 +170,58 @@ def evidence_rows(report: Report) -> list[dict[str, str]]:
     return rows
 
 
-def apply(report: Report, person: Person, company: Company) -> tuple[Person, Company]:
+def _same_site(one: str, other: str) -> bool:
+    """cs.princeton.edu and princeton.edu are the same place."""
+    one, other = one.lower(), other.lower()
+    return bool(one and other) and (one == other or one.endswith(f".{other}") or other.endswith(f".{one}"))
+
+
+def identity(report: Report, person: Person, domain: str, personal_email: bool) -> tuple[float, str]:
+    """How sure we are this report is about the person who signed up, and how to say so.
+
+    The agent can settle on a namesake, so we check what we can before trusting it.
+    """
+    meta = report.meta
+    person_id = str(meta.crustdata_person_id or "")
+    if person.person_id is not None and person_id == str(person.person_id):
+        return BOTH_FOUND_THEM, "identity confirmed: two searches found them"
+    if meta.confidence == "confirmed":  # Early reports state this themselves.
+        return BOTH_FOUND_THEM, "identity confirmed"
+    if personal_email:
+        return NAME_ONLY, "matched on name only, not verified against a company"
+    if _same_site(meta.company_domain, domain):
+        return DOMAIN_MATCHES, "matched on name and company"
+    return DOMAIN_DIFFERS, "the profile's employer doesn't match the email's domain"
+
+
+def apply(
+    report: Report, person: Person, company: Company, domain: str, personal_email: bool
+) -> tuple[Person, Company]:
     """The report wins when it resolved someone. If it didn't, what the pre-check found stands."""
     if not report.resolved:
         return person, company
     meta = report.meta
+    confidence, note = identity(report, person, domain, personal_email)
     places = [part.strip() for part in meta.location.split(",") if part.strip()]
     person_id = str(meta.crustdata_person_id or "")
     resolved = Person(
         status="matched",
-        confidence=report.confidence,
+        confidence=confidence,
         person_id=int(person_id) if person_id.isdigit() else None,
-        name=meta.resolved_name,
+        name=report.person_name,
         headline=meta.headline,
         title=meta.current_title,
         city=places[0] if places else "",
         country=places[-1] if len(places) > 1 else "",
         profile_url=meta.linkedin_url,
         match_method="report",
-        match_note=f"identity {meta.confidence or 'unrated'}",
+        match_note=note,
         summary=mask(meta.persona)[:MAX_FACT],
         employer=meta.current_company,
         employer_domain=meta.company_domain,
         extra_evidence=evidence_rows(report),
     )
-    if company.matched and company.domain == meta.company_domain:
+    if company.matched and _same_site(company.domain, meta.company_domain):
         return resolved, company
     company_id = str(meta.crustdata_company_id or "")
     return resolved, Company(

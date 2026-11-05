@@ -7,7 +7,7 @@ import re
 from app import db, events
 from app.config import Settings
 from app.llm import LLM, LLMFailure, LLMOutput, LLMReason
-from app.models import Company, Decision, Evidence, EvidenceTable, Person, Playbook, Reason, Slots
+from app.models import Company, Decision, Evidence, EvidenceTable, Person, Pick, Playbook, Reason, Slots
 from app.personas import VendorPersona
 
 STUDENT = re.compile(r"\b(student|undergrad|undergraduate|b\.?\s?tech|m\.?\s?tech|fresher|sophomore|freshman)\b", re.I)
@@ -25,6 +25,8 @@ GTM = re.compile(
 CONTACT_DETAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+|\+?\d[\d\s().-]{7,}\d")
 MAX_OPENING = 400
 MAX_REASON = 280
+MAX_SUBJECT = 80
+MAX_PICKS = 3
 RECRUITER_ROLE = re.compile(r"\b(recruit\w*|talent|sourcer|hr|human resources)\b", re.I)
 
 
@@ -150,6 +152,24 @@ def _opening(opening: LLMReason, table: EvidenceTable) -> Reason | None:
     return Reason(text, cited) if cited and len(cited) == len(opening.evidence_ids) else None
 
 
+def _picks(output: LLMOutput, table: EvidenceTable, persona: VendorPersona) -> list[Pick]:
+    """Keeps services the vendor really offers, each backed by real rows."""
+    picks: list[Pick] = []
+    for pick in output.picks:
+        text = _sentence(pick.why)
+        cited = [item for item in (table.get(i) for i in pick.evidence_ids) if item is not None]
+        known = persona.service(pick.service) is not None
+        repeated = any(p.service == pick.service for p in picks)
+        if known and not repeated and text and cited and len(cited) == len(pick.evidence_ids) and not CONTACT_DETAIL.search(text):
+            picks.append(Pick(pick.service, Reason(text, cited)))
+    return picks[:MAX_PICKS]
+
+
+def _subject(value: str) -> str:
+    text = " ".join(value.split())
+    return text if len(text) <= MAX_SUBJECT and not CONTACT_DETAIL.search(text) else ""
+
+
 def _from_llm(
     output: LLMOutput, table: EvidenceTable, person: Person, company: Company, persona: VendorPersona
 ) -> Decision | None:
@@ -177,7 +197,8 @@ def _from_llm(
         slots.target_role = fallback.target_role
     confidence = min(1.0, max(0.0, output.confidence))
     return Decision(
-        playbook, confidence, reasons, slots, "llm", segment=output.segment, opening=_opening(output.opening, table)
+        playbook, confidence, reasons, slots, "llm", segment=output.segment, opening=_opening(output.opening, table),
+        subject=_subject(output.subject), picks=_picks(output, table, persona),
     )
 
 

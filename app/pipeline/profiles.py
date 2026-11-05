@@ -1,17 +1,22 @@
-"""Works out who signed up, then fills in what we know about them.
+"""Works out who signed up with the endpoints we have, and fills in what we know about them.
 
 Nothing on our key turns an email into a person, so we ask for a name and match it against the
 people at the email's company.
 
-This is the join point for the ReAct loop. `find` and `deepen` are the contract: a builder takes
-these arguments and returns or fills these types, and `run.py` falls back here if it fails.
+`find` always runs first: it's cheap, and it stops repeats and clear students before anything
+expensive. After that the ReAct loop's report is the profile, and `deepen` is the fallback for when
+the loop is off, late or wrong.
 
-Rules for any builder:
-- Every Crustdata call goes through `client.post(..., ctx)`, for budget, logging and retries.
-- `find` spends at most 1 credit, because students and unknowns are capped at 1. It stops at
-  "who is this?" so the gates can run before anything expensive.
-- Fill the existing `Person` and `Company` fields, because citations are built from them.
-  Anything else goes in `person.extra_evidence` as {source, field, value, date}.
+The loop lives in `app/pipeline/react_profiles.py` and is turned on with PROFILE_BUILDER=react:
+
+    async def build_report(client, ctx, email, name, persona) -> str  # A user-profile/v1 document.
+
+Rules for the loop:
+- Keep the front-matter keys, section headings and `[tool · field · date]` citations, because
+  `profile_doc.py` reads them. A report for a different email is rejected.
+- Finish inside PROFILE_TIMEOUT_S (180 s), or the basic builder takes over.
+- Use `client.post(..., ctx)` for Crustdata calls, so they show in the live call log. Whatever it
+  spends outside that must be in `crustdata_credits`, because the signup gets charged the difference.
 """
 
 from __future__ import annotations
@@ -246,11 +251,15 @@ def _skills(data: dict[str, Any]) -> list[str]:
 async def deepen(
     client: CrustdataClient, ctx: RunContext, person: Person, company: Company, persona: VendorPersona
 ) -> None:
-    """Fills in both profiles. Runs after the gates, when the budget allows a full run."""
+    """The fallback profile: fills in both records after the gates pass."""
     if person.matched and person.profile_url:
         await _enrich_person(client, ctx, person)
-    if person.status == "redacted":
-        return
+    if person.status != "redacted":
+        await research_company(client, ctx, person, company)
+
+
+async def research_company(client: CrustdataClient, ctx: RunContext, person: Person, company: Company) -> None:
+    """Fills in the company. A report only has these numbers in prose, and routing needs them as numbers."""
     if not company.matched and (person.employer_domain or person.employer):
         found = await resolve_company(client, ctx, person.employer_domain) if person.employer_domain else Company()
         if not found.matched and person.employer:

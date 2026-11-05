@@ -24,7 +24,7 @@ class Settings(BaseSettings):
     anthropic_workspace_id: str = ""
     vendor_persona: str = "crustdata"
     profile_builder: str = "basic"  # basic | react
-    profile_timeout_s: float = 25.0
+    profile_timeout_s: float = 180.0
     llm_model: str = "claude-opus-5-5"
     llm_timeout_s: float = 15.0
 
@@ -41,16 +41,16 @@ class Settings(BaseSettings):
     demo_password: str = ""
     db_path: str = str(ROOT / "cache" / "crustflow.sqlite")
     replay_dir: str = str(ROOT / "cache" / "replay")
-    pipeline_timeout_s: float = 55.0
+    pipeline_timeout_s: float = 240.0
     # Comma-separated emails for the dashboard's demo buttons. Empty uses the simulator's cast.
     demo_signups: str = ""
     matrix_signups: str = ""
 
     # Budgets, in credits, summed from X-Credits-Used
     budget_initial: float = 1.0
-    budget_standard: float = 8.0
+    budget_standard: float = 15.0
     sandbox_pill_limit: int = 3
-    global_credit_cap: float = 200.0
+    global_credit_cap: float = 2000.0
 
     # Decision thresholds
     match_confidence_min: float = 0.8

@@ -209,3 +209,4 @@ button:focus-visible, input:focus-visible, a:focus-visible, summary:focus-visibl
   .drills { margin-left: 0; }
   .drill-buttons { left: 0; right: auto; }
 }
+.report-text { white-space: pre-wrap; word-break: break-word; font-size: 12px; line-height: 1.5; max-height: 420px; overflow: auto; }

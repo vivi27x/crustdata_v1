@@ -240,6 +240,16 @@ function renderWhyTab(signup) {
     section.append(list);
     parts.push(section);
   }
+  if (signup.profile_report) {
+    const meta = signup.profile_meta || {};
+    const section = el("section", "why-section");
+    section.append(el("h3", "", `Profile report: ${meta.status}, ${meta.confidence}, ${meta.credits} credits`));
+    section.append(el("p", "cite", `Tools used: ${(meta.tools || []).join(", ")}`));
+    const details = el("details");
+    details.append(el("summary", "", "Full report"), el("pre", "report-text", signup.profile_report));
+    section.append(details);
+    parts.push(section);
+  }
   if (signup.snaps && signup.snaps.length) {
     const section = el("section", "why-section");
     section.append(el("h3", "", "Values snapped to canonical filters"));

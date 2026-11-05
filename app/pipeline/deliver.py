@@ -20,6 +20,7 @@ COLUMNS = {
     "people": ("Name", "Title", "Company"),
     "papers": ("Paper", "Authors", "Citations"),
     "authors": ("Researcher", "Interests", "Affiliation"),
+    "companies": ("Company", "Size", "Country"),
 }
 
 
@@ -32,7 +33,7 @@ def public_row(row: dict[str, Any]) -> dict[str, str]:
 
 
 def row_kind(decision: Decision) -> str:
-    return "papers" if decision.playbook is Playbook.ACADEMIC else "people"
+    return {Playbook.ACADEMIC: "papers", Playbook.BUILDER: "companies"}.get(decision.playbook, "people")
 
 
 def table_rows(kind: str, rows: list[dict[str, Any]]) -> list[dict[str, str]]:
@@ -55,6 +56,9 @@ def headline(decision: Decision, outcome: QueryOutcome) -> str:
         dropped_market = outcome.supporting and "any industry" in outcome.supporting.label
         guessed_market = decision.decided_by == "intent"  # A button says what they do, not who they sell to.
         return companies if dropped_market or guessed_market else f"{companies} that fit your market"
+    if decision.playbook is Playbook.BUILDER:
+        any_market = outcome.primary and "any industry" in outcome.primary.label
+        return f"{count} real companies to try the API on" if any_market else f"{count} companies in your market"
     if decision.playbook is Playbook.ACADEMIC:
         return f"{count} papers for your research"
     if decision.playbook is Playbook.INVESTOR:

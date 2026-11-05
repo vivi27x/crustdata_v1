@@ -26,7 +26,7 @@ from app.models import (
 )
 from app.pipeline import classify as classify_module
 from app.personas import Segment, VendorPersona
-from app.pipeline import deliver, gates, profiles, query, route
+from app.pipeline import deliver, gates, profile_doc, profiles, query, route
 from app.pipeline.classify import default_slots, is_researcher, is_student
 from app.pipeline.context import add_context, build_evidence
 from app.playbooks.defaults import FALLBACK_COUNTRY
@@ -42,17 +42,67 @@ def persona_of(s: Services, signup: dict[str, Any]) -> VendorPersona:
     return s.personas.get(signup.get("persona_id") or "") or s.personas[s.settings.vendor_persona]
 
 
-async def _build(s: Services, ctx: RunContext, step: str, *args: Any) -> Any:
-    """Runs one profile step. The ReAct loop gets first go, and any failure uses the basic builder."""
-    if s.settings.profile_builder == "react":
-        try:
-            builder = importlib.import_module("app.pipeline.react_profiles")
-            async with asyncio.timeout(s.settings.profile_timeout_s):
-                return await getattr(builder, step)(s.client, ctx, *args)
-        except Exception as exc:  # noqa: BLE001 - a loop failure must not cost the signup their email.
-            why = f"ReAct {step} failed ({type(exc).__name__}), so the basic builder took over"
-            events.publish("call", db.log_call(signup_id=ctx.signup_id, kind="agent", endpoint="profile", note=why))
-    return await getattr(profiles, step)(s.client, ctx, *args)
+def agent_note(ctx: RunContext, endpoint: str, note: str) -> None:
+    events.publish("call", db.log_call(signup_id=ctx.signup_id, kind="agent", endpoint=endpoint, note=note))
+
+
+def charge_for_report(ctx: RunContext, report: profile_doc.Report, spent_before: float) -> None:
+    """The loop may call Crustdata itself. Whatever our client didn't see still counts."""
+    unseen = round(report.meta.crustdata_credits - (ctx.ledger.spent - spent_before), 4)
+    if unseen > 0:
+        ctx.ledger.charge(unseen)
+        events.publish("call", db.log_call(
+            signup_id=ctx.signup_id, kind="crustdata", endpoint="profile report", status=200, credits=unseen,
+            note=f"credits the profile agent spent: {', '.join(report.meta.tools_used) or 'tools not listed'}",
+        ))
+
+
+async def read_report(
+    s: Services, ctx: RunContext, email: gates.Email, name: str, persona: VendorPersona
+) -> profile_doc.Report | None:
+    """Gets the loop's report. Any failure returns None, and the basic builder carries on.
+
+    Reports are cached, so a rerun is instant and never pays twice. That also lets a demo use a
+    report that was built ahead of time.
+    """
+    key = f"report:{persona.id}:{email.dedupe_key}"
+    cached = db.cache_get(key)
+    spent_before = ctx.ledger.spent
+    try:
+        if cached is not None:
+            agent_note(ctx, "profile report", "used a saved report, 0 credits")
+            return profile_doc.parse(cached, email.lookup)
+        agent_note(ctx, "profile report", "profile agent started")
+        builder = importlib.import_module("app.pipeline.react_profiles")
+        async with asyncio.timeout(s.settings.profile_timeout_s):
+            raw = await builder.build_report(s.client, ctx, email.lookup, name, persona)
+        report = profile_doc.parse(raw, email.lookup)
+    except Exception as exc:  # noqa: BLE001 - a bad report must not cost the signup their email.
+        agent_note(ctx, "profile report", f"no usable report ({type(exc).__name__}: {exc}), so the basic builder took over"[:160])
+        return None
+    charge_for_report(ctx, report, spent_before)
+    db.cache_set(key, raw)
+    agent_note(ctx, "profile report", f"report {report.meta.status}, {report.meta.confidence or 'unrated'}")
+    return report
+
+
+async def stop_on_identity(s: Services, signup_id: str, email: gates.Email, person: Person, persona: VendorPersona) -> bool:
+    """Repeats go to a person and students get the guide. Runs after every new answer on who this is."""
+    if person.person_id is not None:
+        holder = profiles.remember_person(signup_id, person.person_id, persona)
+        if holder != signup_id:
+            first = db.get_signup(holder) or {}
+            to_human(
+                signup_id,
+                "Repeat identity",
+                f"Same crustdata_person_id ({person.person_id}) as {first.get('email_raw', 'an earlier signup')}. "
+                "Possible free-credit farming, so no new proof of concept.",
+            )
+            return True
+    if person.matched and persona.has("student") and is_student(person):
+        await nurture_student(s, signup_id, email.lookup)
+        return True
+    return False
 
 
 def summary(signup: dict[str, Any]) -> dict[str, Any]:
@@ -256,25 +306,30 @@ async def run_signup(s: Services, signup_id: str) -> None:
 
     ctx = RunContext(signup_id, Ledger(cap=settings.budget_initial))
     set_state(signup_id, Status.IDENTIFYING)
-    person, company = await _build(s, ctx, "find", email, signup.get("name", ""), persona)
+    name = signup.get("name", "")
+    person, company = await profiles.find(s.client, ctx, email, name, persona)
     store_identity(signup_id, person, company)
-
-    # Gates that need to know who this is, before anything expensive.
-    if person.person_id is not None:
-        holder = profiles.remember_person(signup_id, person.person_id, persona)
-        if holder != signup_id:
-            first = db.get_signup(holder) or {}
-            to_human(
-                signup_id,
-                "Repeat identity",
-                f"Same crustdata_person_id ({person.person_id}) as {first.get('email_raw', 'an earlier signup')}. "
-                "Possible free-credit farming, so no new proof of concept.",
-            )
-            return
-
-    if person.matched and persona.has("student") and is_student(person):
-        await nurture_student(s, signup_id, email.lookup)
+    if await stop_on_identity(s, signup_id, email, person, persona):
         return
+
+    report = None
+    has_something_to_go_on = bool(name) or person.matched or company.matched
+    if settings.profile_builder == "react" and has_something_to_go_on:
+        ctx.ledger.raise_cap(settings.budget_standard)
+        set_state(signup_id, Status.RESEARCHING)
+        report = await read_report(s, ctx, email, name, persona)
+    if report is not None:
+        person, company = profile_doc.apply(report, person, company)
+        db.update_signup(
+            signup_id, profile_report=report.raw,
+            profile_meta={
+                "status": report.meta.status, "confidence": report.meta.confidence,
+                "credits": report.meta.crustdata_credits, "tools": report.meta.tools_used,
+            },
+        )
+        store_identity(signup_id, person, company)
+        if await stop_on_identity(s, signup_id, email, person, persona):
+            return
 
     academic_domain = gates.is_academic(email.domain)
     if person.matched and person.confidence < settings.match_confidence_min:
@@ -289,7 +344,10 @@ async def run_signup(s: Services, signup_id: str) -> None:
     forced = Playbook.ACADEMIC if is_faculty else None
     if forced is None:
         set_state(signup_id, Status.RESEARCHING)
-        await _build(s, ctx, "deepen", person, company, persona)
+        if report is not None and report.resolved:
+            await profiles.research_company(s.client, ctx, person, company)
+        else:
+            await profiles.deepen(s.client, ctx, person, company, persona)
         store_identity(signup_id, person, company)
         if person.status == "redacted":
             set_state(

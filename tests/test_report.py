@@ -1,0 +1,333 @@
+"""The ReAct loop's report is the profile. These cover reading it and running on it."""
+
+import asyncio
+import sys
+import types
+from pathlib import Path
+
+import pytest
+
+from app import db
+from app.crustdata.client import Ledger, RunContext
+from app.llm import LLMOutput, system_prompt
+from app.models import Company, EvidenceTable, Person, Status
+from app.personas import load_personas
+from app.pipeline import gates, profile_doc
+from app.pipeline.context import build_evidence
+from app.pipeline.run import process_signup, read_report, run_pill
+
+SAMPLE = (Path(__file__).parent / "fixtures" / "profile_report.md").read_text()
+EMAIL = "noor_khan@hirefast.in"
+CRUSTDATA = load_personas()["crustdata"]
+
+
+def report_for(email=EMAIL, **replacements):
+    text = SAMPLE.replace(EMAIL, email)
+    for old, new in replacements.items():
+        text = text.replace(old, new)
+    return text
+
+
+class Loop:
+    """Stands in for the teammate's module."""
+
+    def __init__(self, text=SAMPLE, error=None, delay=0, spend=0.0):
+        self.text, self.error, self.delay, self.spend, self.calls = text, error, delay, spend, 0
+
+    async def build_report(self, client, ctx, email, name, persona):
+        self.calls += 1
+        ctx.ledger.charge(self.spend)
+        if self.delay:
+            await asyncio.sleep(self.delay)
+        if self.error:
+            raise self.error
+        return self.text
+
+
+def use_loop(monkeypatch, services, loop):
+    module = types.ModuleType("app.pipeline.react_profiles")
+    module.build_report = loop.build_report
+    monkeypatch.setitem(sys.modules, "app.pipeline.react_profiles", module)
+    monkeypatch.setattr(services.settings, "profile_builder", "react")
+    return loop
+
+
+def output(segment, confidence=0.9, **slots):
+    return LLMOutput.model_validate({
+        "segment": segment, "confidence": confidence,
+        "opening": {"claim": "We ran a first search for you.", "evidence_ids": ["E1"]},
+        "reasons": [{"claim": "Your work fits this.", "evidence_ids": ["E1"]}],
+        "slots": {
+            "target_role": "", "target_city": "", "target_country": "", "icp_industry": "", "buyer_title": "",
+            "research_field": "", **slots,
+        },
+    })
+
+
+class StubLLM:
+    available = True
+    fail_next = 0
+
+    def __init__(self, result):
+        self.result, self.rows = result, []
+
+    async def classify(self, signup_id, table, domain, persona):
+        self.rows = table.as_prompt_rows()
+        return self.result
+
+
+async def run(services, raw=EMAIL, name="Noor Khan"):
+    signup = db.create_signup(raw, name=name)
+    await process_signup(services, signup["id"])
+    return db.get_signup(signup["id"])
+
+
+def notes(signup):
+    return " | ".join(c["note"] or "" for c in db.list_calls(signup["id"]))
+
+
+# ---- Reading it ----
+
+
+def test_the_sample_format_parses():
+    report = profile_doc.parse(SAMPLE, EMAIL)
+    assert report.resolved and report.confidence == 0.95
+    assert report.meta.crustdata_credits == 7.42
+    assert len(report.sections["Identity proof"]) == 2
+
+
+def test_a_citation_with_brackets_inside_it_stays_whole():
+    fact = profile_doc.parse(SAMPLE, EMAIL).sections["Current role"][0]
+    assert fact.source == "person_search"
+    assert fact.field == "experience.employment_details.current[0]"
+    assert fact.text.endswith("leading the matching team.")
+
+
+def test_a_date_in_a_citation_is_kept():
+    fact = profile_doc.parse(SAMPLE, EMAIL).sections["Recent activity"][0]
+    assert (fact.source, fact.date) == ("web_search", "2026-10-01")
+
+
+@pytest.mark.parametrize("text", [
+    "", "no front matter here", "---\nschema: [unclosed\n---\nbody", "---\nschema: \"other/v9\"\nstatus: x\nemail: a@b.co\n---\n",
+])
+def test_an_unreadable_report_is_refused(text):
+    with pytest.raises(profile_doc.ReportError):
+        profile_doc.parse(text, EMAIL)
+
+
+def test_a_report_about_someone_else_is_refused():
+    with pytest.raises(profile_doc.ReportError, match="different email"):
+        profile_doc.parse(SAMPLE, "someone.else@hirefast.in")
+
+
+def test_an_unknown_confidence_label_means_ask():
+    report = profile_doc.parse(SAMPLE.replace('confidence: "confirmed"', 'confidence: "probable"'), EMAIL)
+    assert report.confidence < 0.8
+
+
+def test_other_people_and_identity_proof_never_become_evidence():
+    rows = profile_doc.evidence_rows(profile_doc.parse(SAMPLE, EMAIL))
+    text = " ".join(r["value"] for r in rows)
+    assert "Acme Ledger" not in text, "namesakes are other people"
+    assert "commits" not in text and "github" not in text.lower()
+    assert "Gravatar" not in text
+    assert any(r["value"].startswith("Caveat:") for r in rows)
+
+
+def test_contact_details_are_masked_but_dates_survive():
+    rows = profile_doc.evidence_rows(profile_doc.parse(SAMPLE, EMAIL))
+    text = " ".join(r["value"] for r in rows)
+    assert "hello@hirefast.in" not in text and "98765" not in text
+    assert "[email]" in text and "[phone]" in text
+    assert profile_doc.mask("From 2026-03-30 to 2026-06-08") == "From 2026-03-30 to 2026-06-08"
+    assert profile_doc.mask("id 188782683") == "id 188782683"
+
+
+def test_an_unresolved_report_leaves_the_pre_check_alone():
+    text = SAMPLE.replace('status: "resolved"', 'status: "unresolved"')
+    person, company = Person(status="matched", person_id=1), Company()
+    assert profile_doc.apply(profile_doc.parse(text, EMAIL), person, company) == (person, company)
+
+
+def test_citations_name_the_report():
+    report = profile_doc.parse(SAMPLE, EMAIL)
+    person, company = profile_doc.apply(report, Person(), Company())
+    table = build_evidence(person, company)
+    assert all(not e.source.startswith("person/") for e in table.items)
+    assert any(e.source.startswith("profile report") for e in table.items)
+    assert any(e.source == "person_search" for e in table.items)
+
+
+# ---- Running on it ----
+
+
+async def test_the_report_is_the_profile(monkeypatch, services):
+    loop = use_loop(monkeypatch, services, Loop())
+    services.llm = StubLLM(output("recruiting", target_role="Backend Engineer"))
+    signup = await run(services)
+    assert loop.calls == 1
+    assert signup["person"]["match_method"] == "report"
+    assert signup["person"]["name"] == "Noor Ahmed"
+    assert signup["profile_report"] == SAMPLE
+    assert signup["status"] == Status.DELIVERED
+    assert signup["company"]["headcount"], "routing needs numbers the report only has as prose"
+
+
+async def test_claude_sees_the_report_but_not_the_namesakes(monkeypatch, services):
+    use_loop(monkeypatch, services, Loop())
+    services.llm = StubLLM(output("recruiting", target_role="Backend Engineer"))
+    await run(services)
+    text = " ".join(r["value"] for r in services.llm.rows)
+    assert "leading the matching team" in text
+    assert "Acme Ledger" not in text
+
+
+async def test_the_loops_credits_count_once(monkeypatch, services):
+    use_loop(monkeypatch, services, Loop())
+    services.llm = StubLLM(output("recruiting", target_role="Backend Engineer"))
+    signup = await run(services)
+    lines = [c for c in db.list_calls(signup["id"]) if c["endpoint"] == "profile report" and c["credits"]]
+    assert [c["credits"] for c in lines] == [7.42]
+    assert 7.42 < db.credits_for(signup["id"]) <= services.settings.budget_standard
+
+
+async def test_a_full_report_still_leaves_room_for_the_search(monkeypatch, services):
+    """At the old cap of 8 this ran out of budget and skipped the company."""
+    use_loop(monkeypatch, services, Loop())
+    services.llm = StubLLM(output("recruiting", target_role="Backend Engineer"))
+    signup = await run(services)
+    assert len(signup["result_rows"]) == 10
+
+
+async def test_calls_the_loop_made_through_our_client_arent_charged_twice(monkeypatch, services):
+    use_loop(monkeypatch, services, Loop(spend=7.42))
+    services.llm = StubLLM(output("recruiting", target_role="Backend Engineer"))
+    signup = await run(services)
+    assert not [c for c in db.list_calls(signup["id"]) if c["endpoint"] == "profile report" and c["credits"]]
+
+
+async def test_a_saved_report_is_free_and_skips_the_loop(monkeypatch, services):
+    loop = use_loop(monkeypatch, services, Loop())
+    email = gates.normalise(EMAIL)
+    first = await read_report(services, RunContext("a", Ledger(cap=15)), email, "Noor Khan", CRUSTDATA)
+    ctx = RunContext("b", Ledger(cap=15))
+    second = await read_report(services, ctx, email, "Noor Khan", CRUSTDATA)
+    assert first.raw == second.raw and loop.calls == 1
+    assert ctx.ledger.spent == 0
+
+
+async def test_a_repeat_the_cheap_check_caught_never_runs_the_loop(monkeypatch, services):
+    await run(services, "priya@hirefast.in", "Priya Sharma")
+    loop = use_loop(monkeypatch, services, Loop())
+    signup = await run(services, "priya.sharma.dev@gmail.com", "Priya Sharma")
+    assert signup["status"] == Status.HUMAN_QUEUE
+    assert loop.calls == 0
+
+
+async def test_a_clear_student_never_runs_the_loop(monkeypatch, services):
+    loop = use_loop(monkeypatch, services, Loop())
+    signup = await run(services, "rohan.codes@gmail.com", "Rohan Kulkarni")
+    assert signup["status"] == Status.NURTURE
+    assert loop.calls == 0
+    assert db.credits_for(signup["id"]) <= 1
+
+
+async def test_a_personal_email_with_no_name_gives_the_loop_nothing_to_go_on(monkeypatch, services):
+    loop = use_loop(monkeypatch, services, Loop())
+    signup = await run(services, "someone@gmail.com", "")
+    assert signup["status"] == Status.AWAITING_INTENT
+    assert loop.calls == 0
+
+
+async def test_a_repeat_only_the_report_can_see_goes_to_a_person(monkeypatch, services):
+    use_loop(monkeypatch, services, Loop())
+    services.llm = StubLLM(output("recruiting", target_role="Backend Engineer"))
+    await run(services)
+    other = "unknown.person@brand-new-startup.xyz"
+    use_loop(monkeypatch, services, Loop(report_for(other)))
+    signup = await run(services, other, "Someone New")
+    assert signup["status"] == Status.HUMAN_QUEUE
+    assert signup["route"] == "Repeat identity"
+
+
+async def test_a_student_only_the_report_can_see_gets_the_guide(monkeypatch, services):
+    text = SAMPLE.replace('headline: "Engineering Manager at HireFast"', 'headline: "B.Tech student at IIT Kanpur"')
+    use_loop(monkeypatch, services, Loop(text))
+    services.llm = StubLLM(output("recruiting"))
+    signup = await run(services)
+    assert signup["status"] == Status.NURTURE
+    assert signup.get("sales_alert") == "suppressed"
+
+
+@pytest.mark.parametrize("loop", [
+    Loop(error=RuntimeError("loop blew up")),
+    Loop(text="this isn't a report"),
+    Loop(text=report_for("someone.else@hirefast.in")),
+], ids=["crash", "garbage", "wrong person"])
+async def test_a_bad_report_falls_back_to_the_basic_builder(monkeypatch, services, loop):
+    use_loop(monkeypatch, services, loop)
+    signup = await run(services)
+    assert signup["person"]["match_method"] == "name_and_company"
+    assert "the basic builder took over" in notes(signup)
+    assert signup["status"] not in (Status.FAILED_SAFE,)
+
+
+async def test_a_late_report_falls_back_to_the_basic_builder(monkeypatch, services):
+    use_loop(monkeypatch, services, Loop(delay=30))
+    monkeypatch.setattr(services.settings, "profile_timeout_s", 0.05)
+    signup = await run(services)
+    assert "TimeoutError" in notes(signup)
+    assert signup["person"]["match_method"] == "name_and_company"
+
+
+async def test_a_missing_loop_falls_back_to_the_basic_builder(monkeypatch, services):
+    monkeypatch.setattr(services.settings, "profile_builder", "react")
+    signup = await run(services)
+    assert "the basic builder took over" in notes(signup)
+    assert signup["person"]["enriched"] is True
+
+
+async def test_an_unresolved_report_asks_when_nobody_else_knows_them_either(monkeypatch, services):
+    other = "founder@brand-new-startup.xyz"
+    text = report_for(other).replace('status: "resolved"', 'status: "unresolved"')
+    use_loop(monkeypatch, services, Loop(text))
+    signup = await run(services, other, "Some Founder")
+    assert signup["status"] == Status.AWAITING_INTENT
+
+
+async def test_the_basic_builder_is_untouched_when_the_loop_is_off(services):
+    signup = await run(services)
+    assert signup["person"]["match_method"] == "name_and_company"
+    assert "profile agent" not in notes(signup)
+
+
+# ---- Engineers ----
+
+
+async def test_an_engineer_gets_companies_in_their_market(services):
+    services.llm = StubLLM(output("builder", icp_industry="Software Development", target_country="United States"))
+    signup = await run(services, "alex@northwindai.io", "Alex Mercer")
+    assert signup["status"] == Status.DELIVERED
+    assert signup["playbook"] == "builder"
+    assert signup["result_columns"] == ["Company", "Size", "Country"]
+    assert signup["result_rows"] and all(r["url"].startswith("https://") for r in signup["result_rows"])
+    assert signup["request"]["endpoint"] == "/company/search"
+    assert "curl -X POST" in signup["email_html"]
+    assert signup["sales_alert"] == "suppressed"
+
+
+async def test_an_engineers_pills_make_a_real_second_call(services):
+    services.llm = StubLLM(output("builder", icp_industry="Software Development"))
+    signup = await run(services, "alex@northwindai.io", "Alex Mercer")
+    assert 2 <= len(signup["pills"]) <= 3
+    result = await run_pill(services, signup, signup["pills"][0])
+    assert result["ok"] and result["kind"] == "companies"
+    assert db.get_signup(signup["id"])["status"] == Status.ACTIVATED
+
+
+def test_the_prompt_keeps_emails_about_work():
+    prompt = system_prompt(CRUSTDATA)
+    assert "Never mention their education" in prompt
+    assert 'Rows starting "Caveat:"' in prompt
+    assert "Judge by their role" in prompt

@@ -152,5 +152,9 @@ def company_rows(data: Any) -> list[dict[str, Any]]:
             "domain": dig(company, "basic_info", "primary_domain", default=""),
             "size": dig(company, "basic_info", "employee_count_range", default=""),
             "country": dig(company, "locations", "country", default=""),
+            # The same row works in a results table: company, size, country, link.
+            "title": dig(company, "basic_info", "employee_count_range", default=""),
+            "company": dig(company, "locations", "country", default=""),
+            "url": f"https://{domain}" if (domain := dig(company, "basic_info", "primary_domain", default="")) else "",
         })
     return [r for r in rows if r["name"]]

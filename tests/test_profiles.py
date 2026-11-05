@@ -1,8 +1,4 @@
-"""Finding people with no email lookup, and keeping the ReAct loop's failures away from signups."""
-
-import asyncio
-import sys
-import types
+"""Finding people with no email lookup."""
 
 import pytest
 
@@ -135,67 +131,3 @@ async def test_the_learning_button_gives_the_guide_for_nothing(services):
     assert updated["status"] == Status.NURTURE
     assert db.credits_for(signup["id"]) == 0
     assert updated["sales_alert"] == "suppressed"
-
-
-# ---- The ReAct loop's join point ----
-
-
-def react_module(monkeypatch, services, find=None, deepen=None):
-    module = types.ModuleType("app.pipeline.react_profiles")
-    module.find = find or profiles.find
-    module.deepen = deepen or profiles.deepen
-    monkeypatch.setitem(sys.modules, "app.pipeline.react_profiles", module)
-    monkeypatch.setattr(services.settings, "profile_builder", "react")
-
-
-async def test_a_working_loop_is_used(monkeypatch, services):
-    used = []
-
-    async def find(client, ctx, email, name, persona):
-        used.append(name)
-        return await profiles.find(client, ctx, email, name, persona)
-
-    react_module(monkeypatch, services, find=find)
-    signup = await run(services, "priya@hirefast.in", "Priya Sharma")
-    assert used == ["Priya Sharma"]
-    assert signup["status"] == Status.DELIVERED
-
-
-async def test_a_crashing_loop_falls_back_to_the_basic_builder(monkeypatch, services):
-    async def find(*_):
-        raise RuntimeError("loop blew up")
-
-    react_module(monkeypatch, services, find=find)
-    signup = await run(services, "priya@hirefast.in", "Priya Sharma")
-    assert signup["person"]["person_id"] == 9001
-    assert signup["status"] == Status.DELIVERED
-    assert any("basic builder took over" in (c["note"] or "") for c in db.list_calls(signup["id"]))
-
-
-async def test_a_hanging_loop_falls_back_to_the_basic_builder(monkeypatch, services):
-    async def deepen(*_):
-        await asyncio.sleep(30)
-
-    react_module(monkeypatch, services, deepen=deepen)
-    monkeypatch.setattr(services.settings, "profile_timeout_s", 0.05)
-    signup = await run(services, "priya@hirefast.in", "Priya Sharma")
-    assert signup["status"] == Status.DELIVERED
-
-
-async def test_a_missing_loop_falls_back_to_the_basic_builder(monkeypatch, services):
-    monkeypatch.setattr(services.settings, "profile_builder", "react")
-    signup = await run(services, "priya@hirefast.in", "Priya Sharma")
-    assert signup["status"] == Status.DELIVERED
-
-
-async def test_extra_evidence_from_the_loop_can_be_cited(monkeypatch, services):
-    async def find(client, ctx, email, name, persona):
-        person, company = await profiles.find(client, ctx, email, name, persona)
-        person.extra_evidence.append({
-            "source": "web/search", "field": "results.title", "value": "Spoke at a recruiting summit", "date": "2026-10-01",
-        })
-        return person, company
-
-    react_module(monkeypatch, services, find=find)
-    signup = await run(services, "priya@hirefast.in", "Priya Sharma")
-    assert any(e["source"] == "web/search" for e in signup["evidence"])

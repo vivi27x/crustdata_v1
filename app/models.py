@@ -52,6 +52,7 @@ class Playbook(StrEnum):
     STUDENT = "student"
     UNKNOWN = "unknown"
     INVESTOR = "investor"
+    BUILDER = "builder"  # Engineers building on the API: real companies in their market.
     MESSAGE = "message"  # No search to run: the vendor isn't selling data.
 
 
@@ -118,7 +119,7 @@ class Person:
     country: str = ""
     profile_url: str = ""
     updated_at: str = ""
-    match_method: str = ""  # name_and_company or name_only.
+    match_method: str = ""  # name_and_company, name_only or report.
     match_note: str = ""  # How sure we are, in words. Shown with citations.
     enriched: bool = False
     summary: str = ""

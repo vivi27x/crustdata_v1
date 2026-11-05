@@ -34,10 +34,17 @@
     {
       "id": "gtm",
       "label": "Sales & GTM",
-      "look_for": "They sell something, or build tools for people who sell: founders of B2B companies, sales, RevOps, growth, AI SDR builders, and software vendors of any kind, including those selling to recruiters or HR teams.",
+      "look_for": "Their own job is selling or owning revenue: sales, RevOps, growth, business development, AI SDR builders, and founders or leaders of companies that sell to businesses, including those selling to recruiters or HR teams.",
       "first_value": "Real buyers at companies that fit their market, with the code that found them.",
       "playbook": "gtm",
       "sales_alert": true
+    },
+    {
+      "id": "builder",
+      "label": "Building a product",
+      "look_for": "Their own role is technical: engineers, technical founders and data teams building software, data products or AI agents, who would call an API. Judge by their role, not by what their company sells.",
+      "first_value": "Real companies in their market from the API, with the code that found them.",
+      "playbook": "builder"
     },
     {
       "id": "investor",

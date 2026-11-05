@@ -17,7 +17,7 @@ from app.crustdata.client import (
 )
 from app.models import Attempt, Decision, Playbook, QueryOutcome
 from app.models import dig
-from app.playbooks import academic, defaults, gtm, recruiting
+from app.playbooks import academic, builder, defaults, gtm, recruiting
 from app.playbooks.base import (
     INDUSTRY, OPTIONAL_FIELDS, Rung, company_cost_per_result, company_rows, person_cost_per_result, person_rows,
 )
@@ -231,6 +231,20 @@ async def run_gtm(
         outcome.primary, outcome.rows, outcome.supporting, outcome.supporting_rows = direct_primary, direct_rows, None, []
 
 
+async def run_builder(
+    client: CrustdataClient, ctx: RunContext, decision: Decision, outcome: QueryOutcome, own_domain: str
+) -> None:
+    slots = decision.slots
+    industry = await snap(client, ctx, COMPANY_AUTOCOMPLETE, INDUSTRY, slots.icp_industry, outcome)
+    country = await snap(
+        client, ctx, COMPANY_AUTOCOMPLETE, "locations.country", slots.target_country, outcome, closed_list=True
+    )
+    outcome.primary, outcome.rows = await _run_ladder(
+        client, ctx, outcome, "/company/search", gtm.company_ladder(industry, country, own_domain),
+        company_cost_per_result, company_rows, TARGET_PEOPLE,
+    )
+
+
 async def run_academic(client: CrustdataClient, ctx: RunContext, decision: Decision, outcome: QueryOutcome) -> None:
     best, rows = await _run_ladder(
         client, ctx, outcome, "/web/search/live",
@@ -254,6 +268,8 @@ async def run_query(client: CrustdataClient, ctx: RunContext, decision: Decision
         await run_recruiting(client, ctx, decision, outcome)
     elif decision.playbook is Playbook.GTM:
         await run_gtm(client, ctx, decision, outcome, own_domain)
+    elif decision.playbook is Playbook.BUILDER:
+        await run_builder(client, ctx, decision, outcome, own_domain)
     elif decision.playbook is Playbook.ACADEMIC:
         await run_academic(client, ctx, decision, outcome)
     elif decision.playbook is Playbook.INVESTOR:
@@ -274,6 +290,8 @@ def pills_for(decision: Decision, outcome: QueryOutcome) -> list[dict[str, Any]]
         pills = recruiting.pills(primary.body, title)
     elif decision.playbook is Playbook.GTM:
         pills = gtm.pills(primary.body)
+    elif decision.playbook is Playbook.BUILDER:
+        pills = builder.pills(primary.body)
     elif decision.playbook is Playbook.ACADEMIC:
         pills = academic.pills(primary.body)
     elif decision.playbook is Playbook.INVESTOR:
@@ -296,11 +314,15 @@ def rows_for_kind(kind: str, data: Any) -> list[dict[str, Any]]:
         return academic.author_rows(data)
     if kind == "papers":
         return academic.paper_rows(data)
+    if kind == "companies":
+        return company_rows(data)
     return person_rows(data)
 
 
 def pill_cost(pill: dict[str, Any]) -> float:
     if pill["endpoint"] == "/web/search/live":
         return 1.0
+    if pill["endpoint"] == "/company/search":
+        return company_cost_per_result(pill["body"]) * pill["body"].get("limit", TARGET_PEOPLE)
     return person_cost_per_result(pill["body"]) * pill["body"].get("limit", TARGET_PEOPLE)
 

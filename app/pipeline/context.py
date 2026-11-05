@@ -101,6 +101,8 @@ def build_evidence(person: Person, company: Company) -> EvidenceTable:
     updated = person.updated_at[:10]
     # A citation names the call that returned the fact, and how sure we are it's this person.
     source = "person/enrich" if person.enriched else "person/search"
+    if person.match_method == "report":
+        source = "profile report"
     if person.match_note:
         source = f"{source}, {person.match_note}"
     table.add(source, "basic_profile.current_title", person.title, updated)

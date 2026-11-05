@@ -33,7 +33,7 @@ async def test_work_email_full_flow(services):
     assert signup["status"] == Status.DELIVERED
     assert signup["playbook"] == "recruiting"
     assert len(signup["result_rows"]) == 10
-    assert credits(signup) <= 8
+    assert credits(signup) <= services.settings.budget_standard
     assert signup["sales_alert"] == "sent"
     assert "brief" in signup and signup["brief"]["credits_per_month"] > 0
     assert signup["brief"]["reasons"], "the sales card must carry cited reasons"
@@ -120,7 +120,7 @@ async def test_faculty_is_never_treated_as_student(services):
     assert signup["status"] == Status.DELIVERED
     assert signup["playbook"] == "academic"
     assert signup["result_rows"]
-    assert credits(signup) <= 8
+    assert credits(signup) <= services.settings.budget_standard
 
 
 async def test_unknown_academic_address_is_asked_not_labelled_student(services):
@@ -186,7 +186,7 @@ async def test_matched_gmail_finds_employer_and_is_served(services):
     assert signup["status"] == Status.DELIVERED
     assert signup["playbook"] == "gtm"
     assert signup["company"]["name"] == "Cedarbyte"
-    assert credits(signup) <= 8
+    assert credits(signup) <= services.settings.budget_standard
 
 
 async def test_gtm_flow_has_companies_and_buyers(services):
@@ -195,7 +195,7 @@ async def test_gtm_flow_has_companies_and_buyers(services):
     assert signup["playbook"] == "gtm"
     assert 1 <= len(signup["companies"]) <= 5
     assert signup["result_rows"]
-    assert credits(signup) <= 8
+    assert credits(signup) <= services.settings.budget_standard
     assert "northwindai.io" not in [c["domain"] for c in signup["companies"]], "never sell them their own company"
 
 
@@ -255,7 +255,7 @@ async def test_wrong_guess_can_change_the_playbook(services):
     updated = db.get_signup(signup["id"])
     assert updated["playbook"] == "gtm"
     assert updated["result_rows"], "a correction must never lose the signup their results"
-    assert credits(updated) <= 8
+    assert credits(updated) <= services.settings.budget_standard
 
 
 async def test_contact_details_never_appear_in_results(services):

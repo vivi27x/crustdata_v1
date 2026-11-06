@@ -23,7 +23,7 @@ Built at ContextCon 04 (IIT Kanpur; Crustdata x Y Combinator), theme "Services, 
 ## Hackathon constraints
 - Questions for their engineers are in `docs/spec.md` under "Open questions".
 - From the Builder Handbook (the PDF is gitignored):
-  - **Commit history:** coding starts at 11:00 PM on 5 Nov, in a new repo whose commit history starts then. This repo's first commit is 9:59 PM, so it can't be submitted as is. Confirm the way forward with an organiser. Never backdate or rewrite history.
+  - **Commit history:** coding starts at 11:00 PM on 5 Nov, in a new repo whose commit history starts then. The working repo, `crustdata_v1`, has a first commit at 9:59 PM, so it can't be submitted as is. `CrustFlow` is a fresh copy of that code, made on 6 Nov at about 6 AM. That doesn't settle it: the code still began before 11:00 PM. Confirm the way forward with an organiser, and keep `crustdata_v1` so the real history can be shown. Never backdate or rewrite history.
   - **Agents stay in the room:** during the event, agents talk only to our team and the organisers, never to real people outside. Keep `EMAIL_ALLOWLIST` explicit and never use `*`.
   - **Team:** up to 4 people.
   - **Submit by 7:00 AM:** a public repo, the README, one two-minute video link that plays in a private window, a diagram link open to anyone, and every member's details exactly as on the YC registration. Later submissions replace earlier ones.

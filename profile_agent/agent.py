@@ -86,7 +86,7 @@ How to work
 
 X (Twitter)
 - x.com pages can't be fetched, but WebSearch with `allowed_domains: ["x.com", "twitter.com"]` returns the profile and individual posts, with the post text in each result's title. Run it in the same first round as your other lookups.
-- `x_handles.person` lists handles code found. One marked `confirmed: true` came from Crustdata or GitHub: search for that handle (e.g. the query "tqchenml") to read recent posts. Ones marked `confirmed: false` were linked from a page, which might be a lab's or university's account: accept one only if its X profile shows the same name and fits the person.
+- `x_handles.person` lists handles code found. One marked `confirmed: true` came from Crustdata or GitHub: search for that handle (e.g. the query "ada_example") to read recent posts. Ones marked `confirmed: false` were linked from a page, which might be a lab's or university's account: accept one only if its X profile shows the same name and fits the person.
 - If no handle is listed, search x.com for the person's name plus employer. Accept an account only if its name and bio match this person; otherwise leave X out. Similar names are common on X.
 - Report the handle as a finding (source: the x.com profile URL) and each recent post worth knowing as a finding with its x.com URL and date. `x_handles.company` is the employer's account: no need to search it.
 

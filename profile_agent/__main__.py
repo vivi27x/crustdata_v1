@@ -1,6 +1,6 @@
 """Command line.
 
-    python -m profile_agent --email danqic@cs.princeton.edu --name "Danqi Chen"
+    python -m profile_agent --email ada@example.edu --name "Ada Example"
 """
 
 from __future__ import annotations

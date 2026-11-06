@@ -7,7 +7,7 @@ Takes a signup's **name and email** and writes **`user.md`**: everything Crustda
 ```bash
 python3 -m venv profile_agent/.venv
 profile_agent/.venv/bin/pip install -r profile_agent/requirements.txt
-profile_agent/.venv/bin/python -m profile_agent --email danqic@cs.princeton.edu --name "Danqi Chen"
+profile_agent/.venv/bin/python -m profile_agent --email ada@example.edu --name "Ada Example"
 ```
 
 Keys are read from the repo's `.env`:
@@ -37,7 +37,7 @@ import asyncio
 from profile_agent.agent import ProfileAgent
 from profile_agent.config import settings
 
-run = asyncio.run(ProfileAgent(settings(), "danqic@cs.princeton.edu", "Danqi Chen").run())
+run = asyncio.run(ProfileAgent(settings(), "ada@example.edu", "Ada Example").run())
 print(run["user_md"])
 ```
 
@@ -66,34 +66,34 @@ YAML frontmatter with fixed keys (an empty string when unknown), then the same h
 ```markdown
 ---
 schema: "user-profile/v1"
-email: "tqchen@cmu.edu"
-name_given: "Tianqi Chen"
-name: "Tianqi Chen"
-headline: "Associate Professor at Carnegie Mellon University"
+email: "ada@example.edu"
+name_given: "Ada Example"
+name: "Ada Example"
+headline: "Associate Professor at Example University"
 current_title: "Associate Professor"
-current_company: "Carnegie Mellon University"
-company_domain: "cmu.edu"
-location: "Seattle, Washington, United States"
-linkedin_url: "https://www.linkedin.com/in/tianqi-chen-679a9856"
-github_url: "https://github.com/tqchen"
-x_url: "https://x.com/tqchenml"
-company_x_url: "https://www.x.com/CarnegieMellon"
-homepage_url: "https://tqchen.com"
+current_company: "Example University"
+company_domain: "example.edu"
+location: "Example City, United States"
+linkedin_url: "https://www.linkedin.com/in/ada-example"
+github_url: "https://github.com/ada-example"
+x_url: "https://x.com/ada_example"
+company_x_url: "https://x.com/example_university"
+homepage_url: "https://ada.example.edu"
 scholar_url: ""
-crustdata_person_id: "36171"
-crustdata_company_id: "6034588"
-persona: "Machine learning systems researcher and open-source builder"
+crustdata_person_id: "12345"
+crustdata_company_id: "67890"
+persona: "Systems researcher and open-source builder"
 generated_at: "2026-11-05T22:05:18Z"
 ---
 
-# Tianqi Chen
+# Ada Example
 
 Three or four sentences for the next agent.
 
 Matched on: one line saying which profile was used and why it fits this email
 
 ## Current role
-- Associate Professor at Carnegie Mellon University [person_enrich · experience.employment_details.current[0] · 2026-07]
+- Associate Professor at Example University [person_enrich · experience.employment_details.current[0] · 2026-07]
 ## Company
 ## Experience
 ## Education
@@ -108,7 +108,7 @@ Matched on: one line saying which profile was used and why it fits this email
 |---|---|---|---|---|
 | `/person/search` | person_search | ok | 0.99 | 2026-11-05T22:05:21Z |
 | `/company/enrich` | company_enrich | ok | 0 | 2026-11-05T21:58:17Z (cache) |
-| WebFetch | https://tqchen.com | ok | 0 | 2026-11-05T22:05:40Z |
+| WebFetch | https://ada.example.edu | ok | 0 | 2026-11-05T22:05:40Z |
 ```
 
 **Bullets and sources:**
@@ -251,11 +251,11 @@ Tested on 5 people at once:
 
 | Case | Time | Collect | Research | Write | Claude $ | Credits |
 |---|---|---|---|---|---|---|
-| Tianqi Chen, CMU (matched by code) | 69 s | 8 s | 21 s | 40 s | 0.28 | 7.95 |
-| Hao Zhang, UCSD (two candidates, researcher picked) | 71 s | 4 s | 22 s | 45 s | 0.33 | 9.87 |
-| Danqi Chen, Princeton (not in Crustdata) | 71 s | 5 s | 18 s + 8 s wait | 41 s | 0.24 | 2.0 |
-| Vedant Neekhra, IIT Kanpur (matched as a student) | 60 s | 9 s | 13 s + 3 s wait | 35 s | 0.20 | 2.83 |
-| Shaleen Garg, Endee (matched by employer name) | 71 s | 6 s | 13 s + 5 s wait | 47 s | 0.25 | 5.46 |
+| A professor at a US university (matched by code) | 69 s | 8 s | 21 s | 40 s | 0.28 | 7.95 |
+| A professor with a shared name (two candidates, researcher picked) | 71 s | 4 s | 22 s | 45 s | 0.33 | 9.87 |
+| A professor not in Crustdata | 71 s | 5 s | 18 s + 8 s wait | 41 s | 0.24 | 2.0 |
+| A student at an Indian university (matched as a student) | 60 s | 9 s | 13 s + 3 s wait | 35 s | 0.20 | 2.83 |
+| An engineer at a startup (matched by employer name) | 71 s | 6 s | 13 s + 5 s wait | 47 s | 0.25 | 5.46 |
 
 The previous single-agent version took 79 to 102 s on the same kind of case. About 60% of the time is now the one writing step.
 

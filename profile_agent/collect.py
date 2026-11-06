@@ -86,7 +86,7 @@ def tokens(name: str) -> set[str]:
 
 
 def names_match(given: str, candidate: str) -> bool:
-    """Same tokens in any order, allowing extra ones: 'Hao Zhang' matches 'Hao (Richard) Zhang'."""
+    """Same tokens in any order, allowing extra ones: 'Ada Example' matches 'Ada (Grace) Example'."""
     a, b = tokens(given), tokens(candidate)
     return bool(a and b) and (a <= b or b <= a)
 

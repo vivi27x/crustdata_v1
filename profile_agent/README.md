@@ -153,7 +153,7 @@ How the person is matched (`collect.py`), in order:
 3. If nobody fits: the name plus the email-domain organisation's name, as current employer and, for an academic email, as current school. Many profiles have no employer domain; CMU's, for example, has none.
 4. Otherwise the match is ambiguous or not found, and the researcher decides.
 
-Names match when one set of name words contains the other, in any order. So "Hao Zhang" matches "Hao (Richard) Zhang".
+Names match when one set of name words contains the other, in any order. So "Ada Example" matches "Ada (Grace) Example".
 
 ### 2. Research
 

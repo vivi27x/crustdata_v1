@@ -60,6 +60,7 @@ class VendorPersona(BaseModel):
     sample: bool = False  # Mimicking a real company for a demo. Emails say so.
     cta_label: str = ""
     cta_url: str = ""
+    starter: bool = False  # Its signups can run a Postgres starter, so Claude writes a spec for one.
     services: list[Service] = []
     segments: list[Segment]
 

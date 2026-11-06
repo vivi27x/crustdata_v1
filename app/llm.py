@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict
 
 from app import db, events
 from app.config import Settings, get_settings
-from app.models import EvidenceTable
+from app.models import COLUMN_TYPES, EvidenceTable, StarterSpec
 from app.personas import VendorPersona
 from app.playbooks.gtm import ICP_INDUSTRIES
 
@@ -54,20 +54,42 @@ What {name} offers:
 
 picks: the services that would help this person most, best first, three at most. Only pick what their work gives a real reason for, even if that's just one. `why` is one sentence to them on why it suits their work, citing the evidence ids it relies on. Say nothing about a service beyond what's listed here.
 
+If their company's own product does the same job as one of these services, never pitch that service as a replacement for it. They build it, so pick what surrounds their product instead, such as what runs their accounts, billing or internal tools.
+
 subject: a plain subject line under 60 characters, about their work. No hype and no first name."""
 
 NO_SERVICES = "\n\nLeave picks empty and subject as an empty string."
+
+STARTER_RULES = """
+
+starter: a small Postgres table this person could run today, as the first thing their company would build with {name}. It must suit your picks and what their company does, not be a generic example. If their company is unclear, keep it simple.
+- table: snake_case, starting with a short form of their company's name, such as acme_tickets.
+- purpose: what the table holds, in under 12 words. Claim nothing about their product.
+- columns: 2 to 6, snake_case, each with a type. At least one must be text. Never include id, owner_id, created_at or embedding: we add those.
+- rows: 5 rows of invented sample data, one string per column, in column order. Keep text values under 28 characters. Dates are YYYY-MM-DD and booleans are true or false. Never use a real person's name, a real customer, an email address, a phone number, or anything from their profile.
+- search: a short phrase someone would search for, using words from the first row's text columns.
+- other_search: a different short phrase, using words from another row's text columns."""
+
+NO_STARTER = "\n\nLeave every starter field empty."
+
+SALES_RULES = """
+
+sales_angle: for a segment marked "goes to sales", one sentence to our sales rep on how to open the conversation, based on the evidence and citing the ids it relies on. For any other segment, leave claim empty and evidence_ids empty."""
 
 
 def service_rules(persona: VendorPersona) -> str:
     if not persona.services:
         return NO_SERVICES
     services = "\n".join(f"- {s.id}: {s.name}. {s.what} Good for: {s.good_for}" for s in persona.services)
-    return SERVICE_RULES.format(name=persona.name, services=services)
+    starter = STARTER_RULES.format(name=persona.name) if persona.starter else NO_STARTER
+    return SERVICE_RULES.format(name=persona.name, services=services) + starter
 
 
 def system_prompt(persona: VendorPersona) -> str:
-    segments = "\n".join(f"- {s.id}: {s.look_for} A good first message gives them: {s.first_value}" for s in persona.segments)
+    segments = "\n".join(
+        f"- {s.id}: {s.look_for} A good first message gives them: {s.first_value}{' (goes to sales)' if s.sales_alert else ''}"
+        for s in persona.segments
+    )
     opening = OPENING_WITH_SEARCH if persona.runs_searches else OPENING_NO_SEARCH
     slots = SLOT_RULES if persona.runs_searches else "\n\nLeave every slot as an empty string."
     return f"""You work for {persona.name}, helping each new signup get value on day one.
@@ -80,13 +102,17 @@ Decide which segment this signup belongs to, using only the evidence rows given.
 - unknown: the evidence does not support any of the above.
 
 {RULES}
-{opening}{service_rules(persona)}{slots}"""
+{opening}{service_rules(persona)}{SALES_RULES}{slots}"""
 
 
 def output_schema(persona: VendorPersona) -> dict[str, Any]:
     """The enums come from the persona, so the model can't invent a segment or an industry."""
     schema = LLMOutput.model_json_schema()
     schema["properties"]["segment"]["enum"] = persona.segment_ids()
+    schema["$defs"]["StarterColumn"]["properties"]["type"]["enum"] = ["", *COLUMN_TYPES]
+    for name in OPTIONAL_FOR_RECORDINGS:  # The model always answers these. Only old recordings lack them.
+        schema["properties"][name].pop("default", None)
+    schema["required"] = list(schema["properties"])
     if persona.services:
         schema["$defs"]["LLMPick"]["properties"]["service"]["enum"] = [s.id for s in persona.services]
     if persona.has("gtm"):
@@ -117,6 +143,10 @@ class LLMPick(BaseModel):
     evidence_ids: list[str]
 
 
+OPTIONAL_FOR_RECORDINGS = ("starter", "sales_angle")
+NO_STARTER_SPEC = StarterSpec(table="", purpose="", columns=[], rows=[], search="", other_search="")
+
+
 class LLMOutput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     segment: str
@@ -126,6 +156,8 @@ class LLMOutput(BaseModel):
     opening: LLMReason
     picks: list[LLMPick]
     slots: LLMSlots
+    starter: StarterSpec = NO_STARTER_SPEC
+    sales_angle: LLMReason = LLMReason(claim="", evidence_ids=[])
 
 
 SIGNAL_PROMPT = """You work for {name}. {name}: {one_liner} {product}
@@ -267,7 +299,7 @@ class LLM:
         try:
             response = await self.client.beta.messages.create(
                 model=self.settings.llm_model,
-                max_tokens=2000,
+                max_tokens=3000,
                 betas=["server-side-fallback-2026-07-01"],
                 fallbacks="default",
                 system=system,

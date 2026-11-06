@@ -84,7 +84,7 @@ async def test_the_email_carries_the_opening_the_picks_and_their_sources(service
     assert OPENING in html
     assert "Vector and AI toolkit" in html and "https://supabase.com/docs/guides/ai" in html
     assert "You work on retrieval" in html
-    assert "Based on:" in html
+    assert "Tailored from:" in html
     assert "Start your project" in html
     assert "This is a sample for a demo" in html and "for Supabase" in html
 
@@ -288,5 +288,5 @@ async def test_the_agent_never_runs_on_simulated_data(services):
 async def test_the_sources_line_reads_plainly(services):
     services.llm = StubLLM(output())
     html = (await run(services))["email_html"]
-    assert "Based on: your public work profile" in html
+    assert "Tailored from: your public work profile" in html
     assert "basic_profile" not in html and "identity confirmed" not in html

@@ -90,9 +90,11 @@ def relaxed_note(outcome: QueryOutcome) -> str:
 
 
 def render_message(
-    settings: Settings, decision: Decision, persona: VendorPersona, intent_token: str
+    settings: Settings, decision: Decision, persona: VendorPersona, intent_token: str,
+    starter: dict[str, Any] | None = None, sandbox_token: str = "",
 ) -> tuple[str, str]:
-    context = feature_match(decision, persona, f"{settings.app_base_url}/intent/{intent_token}")
+    sandbox_url = f"{settings.app_base_url}/sandbox/{sandbox_token}" if sandbox_token else ""
+    context = feature_match(decision, persona, f"{settings.app_base_url}/intent/{intent_token}", starter, sandbox_url)
     return context["hero"]["title"], env.get_template("email/t7_feature_match.html").render(**context)
 
 

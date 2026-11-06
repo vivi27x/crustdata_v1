@@ -1,9 +1,17 @@
 {% extends "email/_base.html" %}
-{# T7. A company with no search to run: what fits this person, why, and one next step. #}
 {% block body %}{% import "email/_ui.html" as ui %}
 {{ ui.hero(hero) }}
 {% if card %}{{ ui.card(card) }}{% endif %}
-{% if cite %}<p style="margin:8px 0 18px;{{ S.small }}">Based on: {{ cite }}</p>{% endif %}
-{% if cta %}{{ ui.buttons(cta) }}{% endif %}
+{% if cta %}<div style="margin:18px 0 0;">{{ ui.buttons(cta) }}</div>{% endif %}
+{% if starter %}
+<p style="margin:0 0 14px;{{ S.small }}">It runs in your browser, with no login. It's real Postgres with pgvector, not a {{ vendor }} project.</p>
+<h2 style="{{ S.h2 }}">The code it runs</h2>
+<p style="{{ S.text }}">Written for you, and ready to paste into the {{ vendor }} SQL editor.</p>
+{{ ui.code_card(starter.file, starter.sql, sandbox_url, "Run it live") }}
+<h2 style="{{ S.h2 }}">Or ask your AI editor</h2>
+<p style="{{ S.text }}">With the {% if starter.mcp_url %}<a href="{{ starter.mcp_url }}" style="color:{{ S.accent }};">{{ vendor }} MCP server</a>{% else %}{{ vendor }} MCP server{% endif %} connected, paste this.</p>
+<p style="{{ S.prompt }}">{{ starter.prompt }}</p>
+{% endif %}
+{% if cite %}<p style="margin:14px 0 0;{{ S.small }}">Tailored from: {{ cite }}</p>{% endif %}
 <p style="margin:10px 0 0;font-size:13px;"><a href="{{ intent_url }}" style="color:{{ S.accent }};">Not quite right? Tell us what you're working on.</a></p>
 {% endblock %}

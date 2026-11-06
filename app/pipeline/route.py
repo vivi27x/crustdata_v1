@@ -80,6 +80,7 @@ def build_brief(
         "email": email,
         "playbook": decision.playbook.value,
         "reasons": [r.to_dict() for r in decision.reasons],
+        "angle": decision.sales_angle.to_dict() if decision.sales_angle else None,
         "match_note": person.match_note,
         "fallback": fallback,
         "credits_per_month": estimate.credits_per_month if estimate else None,

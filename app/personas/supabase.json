@@ -10,6 +10,7 @@
   ],
   "competitor_domains": [],
   "sample": true,
+  "starter": true,
   "cta_label": "Start your project",
   "cta_url": "https://supabase.com/docs/guides/getting-started",
   "services": [

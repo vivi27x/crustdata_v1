@@ -46,7 +46,7 @@ def main() -> None:
     for path in OUT.glob(f"{args.persona}.sqlite*"):
         path.unlink()
     os.environ.update({
-        "EMAIL_LIVE": "false", "SLACK_LIVE": "false", "PROFILE_BUILDER": "react", "DB_PATH": str(database),
+        "EMAIL_LIVE": "false", "SLACK_LIVE": "false", "PROFILE_BUILDER": "react", "FAST_PATH": "false", "DB_PATH": str(database),
         "APP_BASE_URL": os.environ.get("APP_BASE_URL", "http://localhost:8000"),
     })
 

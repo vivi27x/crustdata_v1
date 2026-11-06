@@ -175,6 +175,29 @@ class Company:
     jobs_total: int | None = None
 
 
+COLUMN_TYPES = ("text", "integer", "numeric", "boolean", "timestamptz")
+
+
+class StarterColumn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    type: str
+
+
+class StarterSpec(BaseModel):
+    """What Claude proposes for a first table. `app/pipeline/starter.py` writes the SQL from it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    table: str
+    purpose: str
+    columns: list[StarterColumn]
+    rows: list[list[str]]
+    search: str
+    other_search: str
+
+
 class Slots(BaseModel):
     """Values the model may propose. Each is snapped to a canonical value before use."""
 
@@ -199,6 +222,8 @@ class Decision:
     opening: Reason | None = None  # Claude's first lines, with their citations.
     subject: str = ""
     picks: list[Pick] = field(default_factory=list)
+    starter: StarterSpec | None = None  # Claude's spec. Compiled to SQL, or dropped, at delivery.
+    sales_angle: Reason | None = None
 
 
 @dataclass

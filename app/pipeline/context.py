@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 from typing import Any
 
@@ -22,9 +23,11 @@ JOB_FIELDS = [
 
 
 async def add_context(client: CrustdataClient, ctx: RunContext, company: Company) -> None:
-    """Fills in the company in place. Either call can fail and the signup still gets served."""
-    await _enrich(client, ctx, company)
-    await _jobs(client, ctx, company)
+    """Fills in the company in place. Either call can fail and the signup still gets served.
+
+    The calls are independent, so running them together costs one wait instead of two.
+    """
+    await asyncio.gather(_enrich(client, ctx, company), _jobs(client, ctx, company))
 
 
 async def _enrich(client: CrustdataClient, ctx: RunContext, company: Company) -> None:

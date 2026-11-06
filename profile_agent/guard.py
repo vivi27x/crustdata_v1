@@ -38,7 +38,7 @@ CONTACT_FIELD = re.compile(
 # Free, read-only or cheap research tools the agent may use.
 ALLOWED = {
     "company_identify", "company_search", "company_enrich", "company_autocomplete",
-    "person_search", "person_enrich", "person_identify", "person_autocomplete",
+    "person_search", "person_enrich", "person_autocomplete",
     "job_search", "job_autocomplete", "social_post_search", "dev_platform_enrich",
     "employee_review_enrich", "web_search_live", "web_enrich_live",
     "account_credits", "account_endpoints", "describe_scope",

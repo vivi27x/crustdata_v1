@@ -54,6 +54,29 @@ CREATE TABLE IF NOT EXISTS identity_claims (
     key TEXT PRIMARY KEY,
     signup_id TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS watches (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    signup_id TEXT NOT NULL,
+    dataset TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    status TEXT NOT NULL,
+    crustdata_id INTEGER,
+    last_run_id INTEGER NOT NULL DEFAULT 0,
+    created_at REAL NOT NULL,
+    data TEXT NOT NULL DEFAULT '{}',
+    UNIQUE (dataset, subject)
+);
+CREATE INDEX IF NOT EXISTS idx_watches_signup ON watches(signup_id);
+CREATE TABLE IF NOT EXISTS watch_events (
+    uid TEXT PRIMARY KEY,
+    watch_id INTEGER NOT NULL,
+    signup_id TEXT NOT NULL,
+    run_id INTEGER,
+    status TEXT NOT NULL,
+    created_at REAL NOT NULL,
+    data TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS idx_events_signup ON watch_events(signup_id);
 CREATE TABLE IF NOT EXISTS pill_runs (
     token TEXT NOT NULL,
     pill_id TEXT NOT NULL,
@@ -266,9 +289,118 @@ def save_pill_run(token: str, pill_id: str, result: dict[str, Any]) -> None:
     )
 
 
+# ---- Founder watches ----
+
+
+def _row_with_data(row: sqlite3.Row) -> dict[str, Any]:
+    item = dict(row)
+    item.update(json.loads(item.pop("data")))
+    return item
+
+
+def claim_watch(signup_id: str, dataset: str, subject: str, **fields: Any) -> dict[str, Any] | None:
+    """One watch per person or company, whoever signs up for it. None if it's already watched."""
+    cursor = _execute(
+        "INSERT OR IGNORE INTO watches (signup_id, dataset, subject, status, created_at, data)"
+        " VALUES (?, ?, ?, 'creating', ?, ?)",
+        (signup_id, dataset, subject, time.time(), json.dumps(fields, default=str)),
+    )
+    if not cursor.rowcount:
+        return None
+    return get_watch(cursor.lastrowid)
+
+
+def get_watch(watch_id: int) -> dict[str, Any] | None:
+    row = _execute("SELECT * FROM watches WHERE id = ?", (watch_id,)).fetchone()
+    return _row_with_data(row) if row else None
+
+
+def find_watch(dataset: str, subject: str) -> dict[str, Any] | None:
+    row = _execute("SELECT * FROM watches WHERE dataset = ? AND subject = ?", (dataset, subject)).fetchone()
+    return _row_with_data(row) if row else None
+
+
+def list_watches(*, signup_id: str | None = None, status: str | None = None) -> list[dict[str, Any]]:
+    sql, params = "SELECT * FROM watches WHERE 1 = 1", []
+    if signup_id:
+        sql, params = f"{sql} AND signup_id = ?", [*params, signup_id]
+    if status:
+        sql, params = f"{sql} AND status = ?", [*params, status]
+    return [_row_with_data(r) for r in _execute(f"{sql} ORDER BY id", tuple(params)).fetchall()]
+
+
+_WATCH_COLUMNS = {"status", "crustdata_id", "last_run_id"}
+
+
+def update_watch(watch_id: int, **fields: Any) -> None:
+    columns = {k: v for k, v in fields.items() if k in _WATCH_COLUMNS}
+    extras = {k: v for k, v in fields.items() if k not in _WATCH_COLUMNS}
+    with _lock:
+        conn = connect()
+        if columns:
+            assignments = ", ".join(f"{k} = ?" for k in columns)
+            conn.execute(f"UPDATE watches SET {assignments} WHERE id = ?", (*columns.values(), watch_id))
+        if extras:
+            row = conn.execute("SELECT data FROM watches WHERE id = ?", (watch_id,)).fetchone()
+            if row:
+                data = json.loads(row["data"]) | extras
+                conn.execute("UPDATE watches SET data = ? WHERE id = ?", (json.dumps(data, default=str), watch_id))
+
+
+def add_watch_event(uid: str, watch_id: int, signup_id: str, run_id: int | None, **fields: Any) -> bool:
+    """False if we've seen this notification before, so a re-read run never acts twice."""
+    cursor = _execute(
+        "INSERT OR IGNORE INTO watch_events (uid, watch_id, signup_id, run_id, status, created_at, data)"
+        " VALUES (?, ?, ?, ?, 'new', ?, ?)",
+        (uid, watch_id, signup_id, run_id, time.time(), json.dumps(fields, default=str)),
+    )
+    return bool(cursor.rowcount)
+
+
+def get_watch_event(uid: str) -> dict[str, Any] | None:
+    row = _execute("SELECT * FROM watch_events WHERE uid = ?", (uid,)).fetchone()
+    return _row_with_data(row) if row else None
+
+
+def list_watch_events(*, signup_id: str | None = None, statuses: tuple[str, ...] = ()) -> list[dict[str, Any]]:
+    sql, params = "SELECT * FROM watch_events WHERE 1 = 1", []
+    if signup_id:
+        sql, params = f"{sql} AND signup_id = ?", [*params, signup_id]
+    if statuses:
+        sql, params = f"{sql} AND status IN ({', '.join('?' for _ in statuses)})", [*params, *statuses]
+    return [_row_with_data(r) for r in _execute(f"{sql} ORDER BY created_at, uid", tuple(params)).fetchall()]
+
+
+def update_watch_event(uid: str, **fields: Any) -> None:
+    with _lock:
+        conn = connect()
+        if "status" in fields:
+            conn.execute("UPDATE watch_events SET status = ? WHERE uid = ?", (fields.pop("status"), uid))
+        if fields:
+            row = conn.execute("SELECT data FROM watch_events WHERE uid = ?", (uid,)).fetchone()
+            if row:
+                data = json.loads(row["data"]) | fields
+                conn.execute("UPDATE watch_events SET data = ? WHERE uid = ?", (json.dumps(data, default=str), uid))
+
+
+def claim_event_email(uid: str) -> bool:
+    """Atomically marks the event as sending. Only one caller ever gets True, so nobody is emailed twice."""
+    with _lock:
+        conn = connect()
+        row = conn.execute("SELECT data FROM watch_events WHERE uid = ?", (uid,)).fetchone()
+        if row is None:
+            return False
+        data = json.loads(row["data"])
+        if data.get("email_status"):
+            return False
+        data["email_status"] = "sending"
+        conn.execute("UPDATE watch_events SET data = ? WHERE uid = ?", (json.dumps(data, default=str), uid))
+        return True
+
+
 def reset_demo(*, clear_cache: bool = False) -> None:
     """Clears signups and logs. The response cache stays unless asked, so live reruns are free."""
-    tables = ["signups", "calls", "human_queue", "pill_runs", "identity_claims"]
+    tables = ["signups", "calls", "human_queue", "pill_runs", "identity_claims", "watches", "watch_events"]
     if clear_cache:
         tables.append("cache")
     with _lock:

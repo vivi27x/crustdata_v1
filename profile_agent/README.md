@@ -164,7 +164,15 @@ When code couldn't match the person, the researcher also runs one Crustdata scri
 
 The researcher writes no text between tool calls, and the session ends the moment it calls `submit_findings`.
 
-### Social media
+   | Tool | Gives |
+   |---|---|
+   | `person_search` | The profile, by name plus the email's domain as employer or school |
+   | `person_enrich` | The full profile, with GitHub (`dev_platform_profiles`) and papers (`research_profiles`) |
+   | `company_identify` | The employer's company id (free) |
+   | `company_enrich` | The employer: headcount, funding, hiring, news (usually skipped for universities) |
+   | `job_search` | The employer's open roles |
+   | `social_post_search` | Posts by the person and the employer |
+   | `web_search_live` | Crustdata's web search |
 
 **LinkedIn** comes only through Crustdata:
 - **Profile:** `person_search` and `person_enrich` give the headline, roles, education, skills and connections.

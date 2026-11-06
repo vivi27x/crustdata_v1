@@ -50,6 +50,7 @@ def use_loop(monkeypatch, services, loop):
     module.build_report = loop.build_report
     monkeypatch.setitem(sys.modules, "app.pipeline.react_profiles", module)
     monkeypatch.setattr(services.settings, "profile_builder", "react")
+    monkeypatch.setattr(services.settings, "fast_path", False)  # A clear match would skip the loop.
     return loop
 
 
@@ -315,6 +316,7 @@ async def test_a_late_report_falls_back_to_the_basic_builder(monkeypatch, servic
 
 async def test_a_missing_loop_falls_back_to_the_basic_builder(monkeypatch, services):
     monkeypatch.setattr(services.settings, "profile_builder", "react")
+    monkeypatch.setattr(services.settings, "fast_path", False)
     signup = await run(services)
     assert "the basic builder took over" in notes(signup)
     assert signup["person"]["enriched"] is True

@@ -26,6 +26,10 @@ def blocks(brief: dict[str, Any]) -> list[dict[str, Any]]:
         {"type": "header", "text": {"type": "plain_text", "text": f"High fit: {brief['who']}"[:HEADER_LIMIT]}},
         _section(f"*Why*\n{reasons}"),
     ]
+    angle = brief.get("angle")
+    if angle:
+        cited = "; ".join(c["citation"] for c in angle["citations"])
+        sections.append(_section(f"*How to open*\n{angle['claim']} _({cited})_"))
     if brief.get("fallback"):
         sections.append(_section(f"*Basic profile only*\n{brief['fallback']}. Check the details before acting on this."))
     if brief.get("match_note"):

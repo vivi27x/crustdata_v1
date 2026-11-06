@@ -261,14 +261,69 @@ The profile agent and new email designs were merged separately, and neither was 
 - **Problem:** `ERR_NGROK_8000`, "all resolvers failed", though the machine reaches ngrok's server. Pointing it at the machine's DNS servers didn't help.
 - **Worked around:** the main email's links go to supabase.com, so the test didn't depend on the tunnel.
 
+## From a reading list to a working first run
+Reading the real runs side by side showed the problem. The research found a lot, but the email ended in three documentation links, so a signup still had a schema to design before anything worked. We set a new goal: the shortest time to a first working result.
+
+### The agent was the wrong default
+- **Problem:** every signup waited 92-185 s for the agent, though the first cheap name search had usually found them already.
+- **Worked:** a clear match now skips the agent and runs person enrich, company enrich and job search together. Real signups took 15.5-16.1 s at about 3.2 credits, and about 10.5 s when the lookups were cached.
+- **Didn't help:** the proposal to give the agent 20 s and two turns on misses. Real runs need about 60 s of research alone, so it would always fail. Misses keep the 240 s limit.
+- **Trade-off:** Claude sees fewer web facts on the fast path. The emails we compared stayed specific, because the company description and person enrich carry most of what it needed.
+
+### The homepage fetch made things worse
+We added a best-effort fetch of the company's homepage, because the agent's product detail came from the web. It took 5.3 s alone and hit the 6 s limit on both real signups, adding about 5 s and returning nothing. We cut it. It was the first item on the cut list for this work.
+
+### Code the signup can run
+- **Rejected:** Claude writing SQL. It could fail in front of the signup, and text from a public profile could reach a statement.
+- **Worked:** Claude fills a spec, and `app/pipeline/starter.py` writes the SQL. A spec we can't make safe drops the code, and the email still goes.
+- **Sandbox:** PGlite runs real Postgres with pgvector in the browser, so nothing generated runs on our server. We tested that before building on it. `pgmq` and `pg_cron` don't exist there, so those lines are shown as needing a real project.
+- **A small change from the plan:** row-level security goes on every starter, not only for auth picks. A public table without it is exposed.
+- **Hardest case:** a staff engineer at a vector database company. The old email pitched them pgvector, their own product category. A prompt rule fixed it: they now get a table for the systems around their product.
+
+### Reading the page again
+Tests passed while these were wrong. We found them by reading real output and running drills in Chrome:
+
+- `.pills { display: grid }` beat the `hidden` attribute, so the buttons showed while Postgres was loading and after it failed.
+- The page said nothing reaches our server, but a button click posts a note to mark Activated.
+- The button read "Run Acme LLC.'s starter", until we trimmed legal suffixes.
+- Dates displayed as raw JavaScript strings, and "View as another user" had no way back.
+
+### Making the code readable
+- **Problem:** the SQL was one colour, and 6 to 9 lines per starter wrapped mid-statement. The longest was 131 characters where about 77 fit. A sample owner ID on every row was much of that.
+- **Didn't work:** sideways scrolling isn't reliable, because Gmail changes `white-space: pre` to `pre-wrap`. So the lines had to get shorter.
+- **Worked:** our compiler now lays the SQL out in 72 characters or fewer, and breaks long rows between values. Pygments writes the colours inline, and the dark background sits on a table cell, because Outlook renders through Word and ignores padding on a `pre`.
+- **Trade-off:** owner IDs left the emailed SQL, so sample rows have no owner on a real project. The sandbox assigns two sample owners after running that SQL unchanged, and says so.
+- **Not tested:** Outlook itself. Phones still wrap some lines, cleanly, with no sideways scrolling.
+
+### A bug that looked like a data gap
+One signup seemed to be missed by our name check. It wasn't: the agent's report left the fields blank, and the blanks overwrote what our search had found, which dropped the person to asking. Blanks now keep what we knew, when both found the same person.
+
+### What we refused to print
+The proposal included "saved about 45 minutes" and a measured-looking time to Hello World. We had no measurement behind them, so the sandbox shows only the real time it took. The email says it runs in the browser with no login.
+
 ## What this build still hasn't proved
-Proved on real data: the request and response shapes for company identify, enrich, job search, person search, company search and autocomplete; both query playbooks; a sandbox pill flipping a signup to Activated; and a send accepted by Resend.
+Proved on real data: the request and response shapes for company identify, enrich, job search, person search, company search and autocomplete; both query playbooks; a sandbox pill flipping a signup to Activated; a send accepted by Resend; and the repeat-identity catch across two addresses for one real person, which cost 7 credits because the second went through the agent.
 
 Still open:
 
-- The repeat-identity catch on real data, across two addresses for one real person.
+- The starter SQL on a real Supabase project. We ran it in PGlite only, so the `auth.uid()` default, policies, publication, `pgmq` and `pg_cron` lines are from Supabase's documented patterns, not a test.
 - How the agent behaves across many people: real timing, failure rate and how often it settles on a namesake. We've run it on a handful.
 - How consistent Claude is. It changed its mind on one company before the persona wording was fixed, and we've only rerun that case twice since.
 - The academic playbook on real data, because `scholar-articles` is returning 503.
 - Delivery to a real inbox, and real Slack posts.
 - The Docker image. Docker isn't installed on the build machine, so it has never been built.
+
+## Watching founders
+
+### Crustdata already has watchers, so we didn't build polling of enrich
+- **Problem:** we wanted to hear when a high-value signup's company raises, hires or makes news. Re-enriching every founder on a schedule would cost 2 to 3 credits each time, changed or not.
+- **Worked:** entity watches (`POST /watch/person`, `/watch/company`). Creating one is free, the first run is a free baseline, and after that it's 5 credits per changed subject at the 30-day freshness. A `track` with `or` groups covers several fields in one watch, and `keys: ["article_url"]` stops a reposted article from billing twice.
+- **Tried:** webhooks. We have no public URL (ngrok fails on campus), so watches are pull-only (`notifications: []`) and we read `GET /watch/{dataset}/{id}/runs` and each run's `/summary`. Both are free.
+
+### A watch must never be started on a guess
+- **Problem:** a wrong-person match would mean emailing someone about a stranger's funding round, and paying for it.
+- **Worked:** rules only, at 0.85 match confidence (above a name-only match), with a profile URL. "Founder's Office", "Founding Engineer", "Product Owner" and "Advisor to founders" don't count. Late-stage, public and very large companies aren't startups.
+
+### The facts in a signal email come from code, not Claude
+- **Problem:** "Congrats on your Series B" is exactly the claim a model might invent.
+- **Worked:** code turns Crustdata's diff into facts (S1, S2...) and Claude can only cite them. An opening that cites no S row is dropped, and so is the email. The prompt forbids saying we watch or track anyone.

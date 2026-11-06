@@ -23,7 +23,7 @@ from app.config import get_settings
 from app.delivery import snippets
 from app.delivery.slack import blocks as slack_blocks
 from app.models import Status
-from app.pipeline import run
+from app.pipeline import highlight, run, watcher
 from app.services import Services, build_services
 
 BASE = Path(__file__).resolve().parent
@@ -36,6 +36,7 @@ SIM_MATRIX = [
     "jane@crustdata.com", "throwaway@mailinator.com", "not-an-email", "founder@brand-new-startup.xyz",
 ]
 STAGGER_S = 0.4
+OWN_SEARCH = "own_search"
 
 
 @asynccontextmanager
@@ -43,7 +44,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     db.connect()
     app.state.services = build_services(settings)
+    # Not spawned: drain() waits for every spawned task, and this one never ends.
+    poller = asyncio.create_task(watcher.poll_forever(app.state.services)) if settings.watch_poll_s > 0 else None
     yield
+    if poller:
+        poller.cancel()
     await app.state.services.drain()
     await app.state.services.client.close()
     db.close()
@@ -100,7 +105,16 @@ def mode_info(s: Services) -> dict[str, Any]:
         "persona": s.settings.vendor_persona,
         "personas": [{"id": p.id, "name": p.name} for p in s.personas.values()],
         "slack_live": s.settings.slack_live,
+        "watch": watch_label(s),
     }
+
+
+def watch_label(s: Services) -> str:
+    if not s.settings.watch_founders:
+        return "off"
+    if s.settings.uses_simulator:
+        return "simulated"
+    return "live" if s.settings.watch_live else "planned only (WATCH_LIVE is off)"
 
 
 def demo_list(value: str, fallback: list[str]) -> list[tuple[str, str]]:
@@ -264,6 +278,14 @@ async def sandbox(token: str, request: Request) -> HTMLResponse:
     signup = db.find_signup_by_token("sandbox_token", token)
     if signup is None:
         return not_found_page(request, "This sandbox link has expired. Check your latest email for a new one.")
+    if signup.get("starter"):
+        persona = run.persona_of(services(request), signup)
+        return templates.TemplateResponse(request, "sandbox_starter.html", {
+            "token": token, "starter": signup["starter"], "vendor": persona.name, "sample": persona.sample,
+            "activated": bool(signup.get("activated_at")),
+            "sql_html": highlight.sql(signup["starter"]["sql"]),
+            "project_html": highlight.sql(signup["starter"]["project_only_sql"]),
+        })
     request_info = signup["request"]
     context = {
         "token": token,
@@ -296,6 +318,24 @@ async def sandbox_pill(token: str, pill_id: str, request: Request) -> dict[str, 
         result["curl"] = snippets.curl(request_info["endpoint"], request_info["body"])
         result["python"] = snippets.python(request_info["endpoint"], request_info["body"])
     return result
+
+
+class StarterRun(BaseModel):
+    pill: str
+
+
+@app.post("/sandbox/{token}/ran")
+async def starter_ran(token: str, payload: StarterRun) -> dict[str, bool]:
+    """The browser did the work, so this costs nothing. It records that they came back for a second run."""
+    signup = db.find_signup_by_token("sandbox_token", token)
+    starter = signup.get("starter") if signup else None
+    if not signup or not starter:
+        raise HTTPException(404, "Unknown sandbox")
+    labels = {OWN_SEARCH: "Their own search", **{p["id"]: p["label"] for p in starter["pills"]}}
+    if payload.pill not in labels:
+        raise HTTPException(404, "Unknown pill")
+    run.mark_activated(signup, labels[payload.pill])
+    return {"ok": True}
 
 
 # ---- Intent ----
@@ -340,6 +380,70 @@ async def intent_submit(token: str, request: Request) -> RedirectResponse:
         run.set_state(signup["id"], Status.QUERYING, sandbox_token="")
         s.spawn(run.process_intent(s, signup["id"], choice))
     return RedirectResponse(f"/intent/{token}?running=1", status_code=303)
+
+
+# ---- Founder watch ----
+
+
+@app.get("/api/signups/{signup_id}/watch", dependencies=[Protected])
+async def signup_watch(signup_id: str, request: Request) -> dict[str, Any]:
+    if db.get_signup(signup_id) is None:
+        raise HTTPException(404, "No such signup")
+    s = services(request)
+    return {**watcher.summary(signup_id), "mode": watch_label(s), "can_simulate": s.settings.uses_simulator}
+
+
+@app.get("/api/signups/{signup_id}/user.md", dependencies=[Protected])
+async def signup_user_md(signup_id: str) -> Response:
+    signup = db.get_signup(signup_id)
+    text = signup and (signup.get("user_md") or signup.get("profile_report"))
+    if not text:
+        raise HTTPException(404, "No user.md for this signup yet")
+    return Response(text, media_type="text/markdown; charset=utf-8")
+
+
+@app.get("/api/watch/events/{uid}/email", response_class=HTMLResponse, dependencies=[Protected])
+async def signal_email(uid: str) -> HTMLResponse:
+    event = db.get_watch_event(uid)
+    if event is None or not event.get("email_html"):
+        raise HTTPException(404, "No email for this activity")
+    return HTMLResponse(event["email_html"])
+
+
+@app.post("/api/watch/poll", dependencies=[Protected])
+async def watch_poll(request: Request) -> dict[str, int]:
+    return {"found": await watcher.poll(services(request))}
+
+
+@app.post("/api/watches/{watch_id}/simulate", dependencies=[Protected])
+async def watch_simulate(watch_id: int, request: Request, kind: str = "funding") -> dict[str, int]:
+    s = services(request)
+    if not s.settings.uses_simulator:
+        raise HTTPException(400, "Activity can only be simulated on simulated data")
+    try:
+        return {"found": await watcher.simulate(s, watch_id, kind)}
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.get("/watch/stop/{token}", response_class=HTMLResponse)
+async def watch_stop_page(token: str, request: Request) -> HTMLResponse:
+    """A GET never stops anything: mail scanners open links."""
+    signup = db.find_signup_by_token("stop_token", token) if token else None
+    if signup is None:
+        return not_found_page(request, "This link has expired.")
+    vendor = run.persona_of(services(request), signup).name
+    return templates.TemplateResponse(request, "stop.html", {"vendor": vendor, "stopped": bool(signup.get("watch_stopped"))})
+
+
+@app.post("/watch/stop/{token}", response_class=HTMLResponse)
+async def watch_stop(token: str, request: Request) -> HTMLResponse:
+    signup = db.find_signup_by_token("stop_token", token) if token else None
+    if signup is None:
+        raise HTTPException(404, "Unknown link")
+    s = services(request)
+    await watcher.stop(s, signup["id"])
+    return templates.TemplateResponse(request, "stop.html", {"vendor": run.persona_of(s, signup).name, "stopped": True})
 
 
 @app.get("/api/signups/{signup_id}/slack", dependencies=[Protected])

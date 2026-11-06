@@ -7,6 +7,7 @@ from urllib.parse import urlparse
 
 from app.models import Decision, Evidence, Pick
 from app.personas import VendorPersona
+from app.pipeline import highlight
 
 ACCENT = "#5546e8"
 INK = "#0f1020"
@@ -59,7 +60,33 @@ def citations(decision: Decision) -> str:
     return " · ".join(sources)
 
 
-def feature_match(decision: Decision, persona: VendorPersona, intent_url: str) -> dict[str, Any]:
+def _call_to_action(persona: VendorPersona, starter: dict[str, Any] | None, sandbox_url: str) -> list[dict[str, str]]:
+    """With a starter, the next step is running it. Otherwise it's the vendor's own way in."""
+    if starter and sandbox_url:
+        company = starter.get("company")
+        label = f"Run {company}'s starter in your browser" if company else "Run your starter in your browser"
+        return [{"label": label, "url": sandbox_url, "primary": "1"}]
+    return [{"label": persona.cta_label or "Get started", "url": persona.cta_url, "primary": "1"}] if persona.cta_url else []
+
+
+def _starter_block(persona: VendorPersona, starter: dict[str, Any] | None) -> dict[str, str] | None:
+    if not starter:
+        return None
+    project_only = starter["project_only_sql"]
+    needs_project = f"\n\n-- These lines need a {persona.name} project.\n{project_only}" if project_only else ""
+    mcp = persona.service("mcp")
+    return {
+        "file": f"{starter['table']}.sql",
+        "sql": highlight.sql(starter["sql"] + needs_project),
+        "prompt": starter["mcp_prompt"],
+        "mcp_url": mcp.url if mcp else "",
+    }
+
+
+def feature_match(
+    decision: Decision, persona: VendorPersona, intent_url: str,
+    starter: dict[str, Any] | None = None, sandbox_url: str = "",
+) -> dict[str, Any]:
     """The email for a company with no search to run: what fits this person, and why."""
     segment = persona.segment(decision.segment)
     fallback = segment.first_value if segment else ""
@@ -79,6 +106,8 @@ def feature_match(decision: Decision, persona: VendorPersona, intent_url: str) -
             "footer_url": persona.cta_url,
         } if rows else None,
         "cite": citations(decision),
-        "cta": [{"label": persona.cta_label or "Get started", "url": persona.cta_url, "primary": "1"}] if persona.cta_url else [],
+        "cta": _call_to_action(persona, starter, sandbox_url),
+        "starter": _starter_block(persona, starter),
+        "sandbox_url": sandbox_url,
         "intent_url": intent_url,
     }

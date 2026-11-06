@@ -11,15 +11,16 @@ from __future__ import annotations
 import hashlib
 import json
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 import anthropic
 from pydantic import BaseModel, ConfigDict
 
 from app import db, events
 from app.config import Settings, get_settings
-from app.models import EvidenceTable
+from app.models import COLUMN_TYPES, EvidenceTable, StarterSpec
 from app.personas import VendorPersona
 from app.playbooks.gtm import ICP_INDUSTRIES
 
@@ -53,20 +54,42 @@ What {name} offers:
 
 picks: the services that would help this person most, best first, three at most. Only pick what their work gives a real reason for, even if that's just one. `why` is one sentence to them on why it suits their work, citing the evidence ids it relies on. Say nothing about a service beyond what's listed here.
 
+If their company's own product does the same job as one of these services, never pitch that service as a replacement for it. They build it, so pick what surrounds their product instead, such as what runs their accounts, billing or internal tools.
+
 subject: a plain subject line under 60 characters, about their work. No hype and no first name."""
 
 NO_SERVICES = "\n\nLeave picks empty and subject as an empty string."
+
+STARTER_RULES = """
+
+starter: a small Postgres table this person could run today, as the first thing their company would build with {name}. It must suit your picks and what their company does, not be a generic example. If their company is unclear, keep it simple.
+- table: snake_case, starting with a short form of their company's name, such as acme_tickets.
+- purpose: what the table holds, in under 12 words. Claim nothing about their product.
+- columns: 2 to 6, snake_case, each with a type. At least one must be text. Never include id, owner_id, created_at or embedding: we add those.
+- rows: 5 rows of invented sample data, one string per column, in column order. Keep text values under 28 characters. Dates are YYYY-MM-DD and booleans are true or false. Never use a real person's name, a real customer, an email address, a phone number, or anything from their profile.
+- search: a short phrase someone would search for, using words from the first row's text columns.
+- other_search: a different short phrase, using words from another row's text columns."""
+
+NO_STARTER = "\n\nLeave every starter field empty."
+
+SALES_RULES = """
+
+sales_angle: for a segment marked "goes to sales", one sentence to our sales rep on how to open the conversation, based on the evidence and citing the ids it relies on. For any other segment, leave claim empty and evidence_ids empty."""
 
 
 def service_rules(persona: VendorPersona) -> str:
     if not persona.services:
         return NO_SERVICES
     services = "\n".join(f"- {s.id}: {s.name}. {s.what} Good for: {s.good_for}" for s in persona.services)
-    return SERVICE_RULES.format(name=persona.name, services=services)
+    starter = STARTER_RULES.format(name=persona.name) if persona.starter else NO_STARTER
+    return SERVICE_RULES.format(name=persona.name, services=services) + starter
 
 
 def system_prompt(persona: VendorPersona) -> str:
-    segments = "\n".join(f"- {s.id}: {s.look_for} A good first message gives them: {s.first_value}" for s in persona.segments)
+    segments = "\n".join(
+        f"- {s.id}: {s.look_for} A good first message gives them: {s.first_value}{' (goes to sales)' if s.sales_alert else ''}"
+        for s in persona.segments
+    )
     opening = OPENING_WITH_SEARCH if persona.runs_searches else OPENING_NO_SEARCH
     slots = SLOT_RULES if persona.runs_searches else "\n\nLeave every slot as an empty string."
     return f"""You work for {persona.name}, helping each new signup get value on day one.
@@ -79,13 +102,17 @@ Decide which segment this signup belongs to, using only the evidence rows given.
 - unknown: the evidence does not support any of the above.
 
 {RULES}
-{opening}{service_rules(persona)}{slots}"""
+{opening}{service_rules(persona)}{SALES_RULES}{slots}"""
 
 
 def output_schema(persona: VendorPersona) -> dict[str, Any]:
     """The enums come from the persona, so the model can't invent a segment or an industry."""
     schema = LLMOutput.model_json_schema()
     schema["properties"]["segment"]["enum"] = persona.segment_ids()
+    schema["$defs"]["StarterColumn"]["properties"]["type"]["enum"] = ["", *COLUMN_TYPES]
+    for name in OPTIONAL_FOR_RECORDINGS:  # The model always answers these. Only old recordings lack them.
+        schema["properties"][name].pop("default", None)
+    schema["required"] = list(schema["properties"])
     if persona.services:
         schema["$defs"]["LLMPick"]["properties"]["service"]["enum"] = [s.id for s in persona.services]
     if persona.has("gtm"):
@@ -116,6 +143,10 @@ class LLMPick(BaseModel):
     evidence_ids: list[str]
 
 
+OPTIONAL_FOR_RECORDINGS = ("starter", "sales_angle")
+NO_STARTER_SPEC = StarterSpec(table="", purpose="", columns=[], rows=[], search="", other_search="")
+
+
 class LLMOutput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     segment: str
@@ -125,6 +156,58 @@ class LLMOutput(BaseModel):
     opening: LLMReason
     picks: list[LLMPick]
     slots: LLMSlots
+    starter: StarterSpec = NO_STARTER_SPEC
+    sales_angle: LLMReason = LLMReason(claim="", evidence_ids=[])
+
+
+SIGNAL_PROMPT = """You work for {name}. {name}: {one_liner} {product}
+
+This person signed up earlier and founded or runs a startup. Their public profile or their company's just changed. The change is in new_activity; what we already knew is in profile.
+
+Decide:
+- strength: "strong" when the change says what their company needs right now: a new funding round, a new investor, an acquisition, a new company or role for them, a launch or major news. "weak" for minor news, a reworded headline or a small number moving. "noise" when it says nothing about their needs.
+- relevant: true only if one of {name}'s services clearly helps with what the change implies. Not a fit: {not_a_fit}
+- why: one sentence, for our own team, on why this is or isn't worth an email. Cite the ids it relies on.
+
+{rules}
+- Rows in new_activity have ids starting with S. The email is about the change, so the opening must cite at least one S id.
+- Write about the change as public news. Never say or suggest that we watch, track or monitor them.
+- Never congratulate them on, or describe, anything the rows don't state.
+
+opening: one or two sentences, under 280 characters, that start their email. Start from the change and say the one most useful thing {name} offers for it. Nothing has been done or set up for them, so never claim otherwise.
+{services}"""
+
+
+def signal_prompt(persona: VendorPersona) -> str:
+    return SIGNAL_PROMPT.format(
+        name=persona.name, one_liner=persona.one_liner, product=persona.product, not_a_fit=persona.not_a_fit,
+        rules=RULES, services=service_rules(persona).strip(),
+    )
+
+
+def signal_schema(persona: VendorPersona) -> dict[str, Any]:
+    schema = LLMSignal.model_json_schema()
+    schema["properties"]["strength"]["enum"] = list(STRENGTHS)
+    if persona.services:
+        schema["$defs"]["LLMPick"]["properties"]["service"]["enum"] = [s.id for s in persona.services]
+    return schema
+
+
+STRENGTHS = ("strong", "weak", "noise")
+
+
+class LLMSignal(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    strength: str
+    relevant: bool
+    confidence: float
+    why: LLMReason
+    subject: str
+    opening: LLMReason
+    picks: list[LLMPick]
+
+
+Answer = TypeVar("Answer", bound=BaseModel)
 
 
 class LLMFailure(Exception):
@@ -170,6 +253,30 @@ class LLM:
         prompt = json.dumps(
             {"vendor": persona.id, "signup_email_domain": domain, "evidence": evidence.as_prompt_rows()}, sort_keys=True
         )
+
+        def check(output: LLMOutput) -> str:
+            if output.segment not in persona.segment_ids():
+                raise LLMFailure(f"unknown segment {output.segment[:40]!r}")
+            return f"{output.segment}, confidence {output.confidence:.2f}"
+
+        return await self._ask(signup_id, system_prompt(persona), prompt, LLMOutput, output_schema(persona), check)
+
+    async def judge_signal(
+        self, signup_id: str | None, persona: VendorPersona, profile: list[dict[str, str]], signal: list[dict[str, str]]
+    ) -> LLMSignal:
+        """Is a change to a watched founder worth an email, and what would it say?"""
+        prompt = json.dumps({"vendor": persona.id, "profile": profile, "new_activity": signal}, sort_keys=True)
+
+        def check(output: LLMSignal) -> str:
+            return f"signal: {output.strength}, {'relevant' if output.relevant else 'not relevant'}, confidence {output.confidence:.2f}"
+
+        return await self._ask(signup_id, signal_prompt(persona), prompt, LLMSignal, signal_schema(persona), check)
+
+    async def _ask(
+        self, signup_id: str | None, system: str, prompt: str, shape: type[Answer], schema: dict[str, Any],
+        check: Callable[[Answer], str],
+    ) -> Answer:
+        """One structured call. `check` rejects an answer by raising LLMFailure, or describes it for the log."""
         started = time.perf_counter()
 
         if self.fail_next > 0:
@@ -182,8 +289,8 @@ class LLM:
             if not path.exists():
                 self._log(signup_id, None, 0, "no recording")
                 raise LLMFailure("no recording")
-            output = LLMOutput.model_validate_json(path.read_text())
-            self._log(signup_id, 200, 0, f"replayed: {output.segment}, confidence {output.confidence:.2f}")
+            output = shape.model_validate_json(path.read_text())
+            self._log(signup_id, 200, 0, f"replayed: {check(output)}")
             return output
 
         if self.client is None:
@@ -192,15 +299,12 @@ class LLM:
         try:
             response = await self.client.beta.messages.create(
                 model=self.settings.llm_model,
-                max_tokens=2000,
+                max_tokens=3000,
                 betas=["server-side-fallback-2026-07-01"],
                 fallbacks="default",
-                system=system_prompt(persona),
+                system=system,
                 messages=[{"role": "user", "content": prompt}],
-                output_config={
-                    "effort": "low",
-                    "format": {"type": "json_schema", "schema": output_schema(persona)},
-                },
+                output_config={"effort": "low", "format": {"type": "json_schema", "schema": schema}},
             )
         except anthropic.APIStatusError as exc:
             self._log(signup_id, exc.status_code, self._ms(started), f"API error: {exc.message}"[:160])
@@ -214,16 +318,17 @@ class LLM:
             raise LLMFailure(f"stop_reason {response.stop_reason}")
         text = next((block.text for block in response.content if block.type == "text"), "")
         try:
-            output = LLMOutput.model_validate_json(text)
+            output = shape.model_validate_json(text)
         except ValueError as exc:
             self._log(signup_id, 200, self._ms(started), "unusable: output failed validation")
             raise LLMFailure("invalid output") from exc
+        try:
+            note = check(output)
+        except LLMFailure as exc:
+            self._log(signup_id, 200, self._ms(started), f"unusable: {exc}"[:160])
+            raise
 
-        if output.segment not in persona.segment_ids():
-            self._log(signup_id, 200, self._ms(started), f"unusable: unknown segment {output.segment[:40]!r}")
-            raise LLMFailure("unknown segment")
-
-        self._log(signup_id, 200, self._ms(started), f"{output.segment}, confidence {output.confidence:.2f}")
+        self._log(signup_id, 200, self._ms(started), note)
         if self.settings.crustdata_mode == "record":
             path = self._recording(prompt)
             path.parent.mkdir(parents=True, exist_ok=True)

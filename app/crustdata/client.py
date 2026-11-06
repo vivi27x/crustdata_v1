@@ -16,6 +16,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
 import httpx
 
@@ -39,6 +40,8 @@ RATE_LIMITS = {
     "/job/search/autocomplete": 45,
     "/web/search/live": 10,
     "/web/enrich/live": 10,
+    "/watch/person": 10,  # Each watch path has its own budget, ids and all.
+    "/watch/company": 10,
 }
 DEFAULT_RATE = 30
 
@@ -171,6 +174,7 @@ class CrustdataClient:
             from app.crustdata.simulator import SimulatorTransport
 
             transport = SimulatorTransport(latency=self.settings.sim_latency)
+        self.transport = transport  # The dashboard's "simulate activity" reaches the simulator through this.
         self.http = httpx.AsyncClient(
             base_url=self.settings.crustdata_base_url,
             timeout=self.settings.crustdata_timeout_s,
@@ -225,23 +229,36 @@ class CrustdataClient:
             db.cache_set(cache_key, response.data)
         return response
 
+    async def get(self, path: str, ctx: RunContext, *, params: dict[str, Any] | None = None, note: str = "") -> Response:
+        """Free reads, such as a watch's runs. Never cached: the answer changes on Crustdata's side."""
+        if params:
+            path = f"{path}?{urlencode(params)}"
+        return await self._request_with_retries(path, {}, ctx, note, method="GET")
+
+    async def delete(self, path: str, ctx: RunContext, *, note: str = "") -> Response:
+        return await self._request_with_retries(path, {}, ctx, note, method="DELETE")
+
     # ---- internals ----
 
     def _limiter(self, path: str) -> SlidingWindow:
-        if path not in self.limiters:
-            self.limiters[path] = SlidingWindow(RATE_LIMITS.get(path, DEFAULT_RATE))
-        return self.limiters[path]
+        key = limit_key(path)
+        if key not in self.limiters:
+            self.limiters[key] = SlidingWindow(RATE_LIMITS.get(key, DEFAULT_RATE))
+        return self.limiters[key]
 
-    async def _send(self, path: str, body: dict[str, Any]) -> httpx.Response:
-        forced = self.faults.next(path)
+    async def _send(self, path: str, body: dict[str, Any], method: str = "POST") -> httpx.Response:
+        forced = self.faults.next(limit_key(path))
         if forced is not None:
             return _fault_response(forced)
         mode = self.settings.crustdata_mode
         if mode == "replay":
-            return self._load_recording(path, body)
-        response = await self.http.post(path, json=body)
+            return self._load_recording(f"{method} {path}" if method != "POST" else path, body)
+        if method == "POST":
+            response = await self.http.post(path, json=body)
+        else:
+            response = await self.http.request(method, path)
         if mode == "record":
-            self._save_recording(path, body, response)
+            self._save_recording(f"{method} {path}" if method != "POST" else path, body, response)
         return response
 
     def _recording_path(self, path: str, body: dict[str, Any]) -> Path:
@@ -272,13 +289,15 @@ class CrustdataClient:
         headers = {"x-credits-used": saved["credits"]} if saved.get("credits") is not None else {}
         return httpx.Response(saved["status"], json=saved["body"], headers=headers)
 
-    async def _request_with_retries(self, path: str, body: dict[str, Any], ctx: RunContext, note: str) -> Response:
+    async def _request_with_retries(
+        self, path: str, body: dict[str, Any], ctx: RunContext, note: str, *, method: str = "POST"
+    ) -> Response:
         last_error: CrustdataError | None = None
         for attempt in range(MAX_RETRIES + 1):
             await self._limiter(path).acquire()
             started = time.perf_counter()
             try:
-                response = await self._send(path, body)
+                response = await self._send(path, body, method)
             except httpx.TimeoutException:
                 self._log(ctx, path, None, self._ms(started), None, note=f"timeout, attempt {attempt + 1}")
                 last_error = Unavailable(None, "timeout", "Request timed out")
@@ -295,9 +314,9 @@ class CrustdataClient:
             if credits:
                 ctx.ledger.charge(credits)
 
-            if response.status_code == 200:
-                self._log(ctx, path, 200, latency, credits, note=note)
-                return Response(200, response.json(), credits or 0.0, latency)
+            if 200 <= response.status_code < 300:  # A cancelled watch answers 204 with no body.
+                self._log(ctx, path, response.status_code, latency, credits, note=note)
+                return Response(200, response.json() if response.content else None, credits or 0.0, latency)
 
             error_type, message = _error_details(response)
             detail = f"{error_type}: {message}"[:160]
@@ -359,6 +378,14 @@ class CrustdataClient:
             note=note,
         )
         events.publish("call", entry)
+
+
+def limit_key(path: str) -> str:
+    """Rate limits and failure drills are per endpoint, and a watch's ids are part of its path."""
+    path = path.split("?")[0]
+    if path.startswith("/watch/"):
+        return "/".join(path.split("/")[:3])
+    return path
 
 
 def _credits(response: httpx.Response) -> float | None:

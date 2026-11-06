@@ -26,7 +26,7 @@ from app.models import (
 )
 from app.pipeline import classify as classify_module
 from app.personas import Segment, VendorPersona
-from app.pipeline import deliver, gates, profile_doc, profiles, query, route
+from app.pipeline import deliver, gates, profile_doc, profiles, query, route, starter, watcher
 from app.pipeline.classify import default_slots, is_researcher, is_student
 from app.pipeline.context import add_context, build_evidence
 from app.playbooks.defaults import FALLBACK_COUNTRY
@@ -43,7 +43,11 @@ def persona_of(s: Services, signup: dict[str, Any]) -> VendorPersona:
 
 
 def agent_note(ctx: RunContext, endpoint: str, note: str) -> None:
-    events.publish("call", db.log_call(signup_id=ctx.signup_id, kind="agent", endpoint=endpoint, note=note))
+    agent_note_for(ctx.signup_id, endpoint, note)
+
+
+def agent_note_for(signup_id: str, endpoint: str, note: str) -> None:
+    events.publish("call", db.log_call(signup_id=signup_id, kind="agent", endpoint=endpoint, note=note))
 
 
 def charge_for_report(ctx: RunContext, report: profile_doc.Report, spent_before: float) -> None:
@@ -98,18 +102,22 @@ async def run_agent(
 
 
 async def read_report(
-    s: Services, ctx: RunContext, email: gates.Email, name: str, persona: VendorPersona
+    s: Services, ctx: RunContext, email: gates.Email, name: str, persona: VendorPersona, *, saved_only: bool = False
 ) -> profile_doc.Report | None:
     """Gets the loop's report. Any failure is flagged and returns None, and the basic builder carries on.
 
     Reports are cached, so a rerun is instant and never pays twice. That also lets a demo use a
-    report that was built ahead of time.
+    report that was built ahead of time. `saved_only` means we know who this is, so a saved report
+    is welcome but it isn't worth minutes of agent time.
     """
     key = f"report:{email.dedupe_key}"  # The research doesn't change per vendor.
     cached = db.cache_get(key)
     if cached is not None:
         agent_note(ctx, "profile report", "used a saved report, 0 credits")
         return profile_doc.parse(cached, email.lookup)
+    if saved_only:
+        agent_note(ctx, "profile report", "fast path: the name check found them, so the agent isn't needed")
+        return None
     if s.reports_in_progress > s.settings.report_queue_max:
         mark_fallback(ctx, f"{s.reports_in_progress} signups were already waiting for the profile agent")
         return None
@@ -153,6 +161,7 @@ def summary(signup: dict[str, Any]) -> dict[str, Any]:
         "sandbox_credits": round(db.credits_for(signup["id"], kind="sandbox"), 2),
         "ttfr_ms": signup.get("ttfr_ms"),
         "fallback": signup.get("fallback_reason", ""),
+        "founder": bool(signup.get("high_value")),
         "created_at": signup["created_at"],
     }
 
@@ -266,7 +275,13 @@ async def deliver_message(
 ) -> None:
     """For a vendor with no search to run: the tailored message is the first result."""
     set_state(signup_id, Status.DELIVERING, playbook=decision.playbook.value)
-    subject, html = deliver.render_message(s.settings, decision, persona, intent_token_for(signup_id))
+    picks = [pick.service for pick in decision.picks]
+    built = starter.compile_starter(decision.starter, picks, persona, profiles.short_name(company.name), person.name)
+    if built is None and decision.starter is not None and decision.starter.table:
+        agent_note_for(signup_id, "starter", "Claude's starter couldn't be made safe, so the email goes without code")
+    token = secrets.token_urlsafe(16) if built else ""
+    subject, html = deliver.render_message(s.settings, decision, persona, intent_token_for(signup_id), built, token)
+    db.update_signup(signup_id, starter=built, sandbox_token=token)
     signup = db.get_signup(signup_id) or {}
     db.update_signup(signup_id, ttfr_ms=int((time.time() - signup.get("created_at", time.time())) * 1000))
     await send_email(s, signup_id, to, subject, html)
@@ -306,6 +321,7 @@ def store_decision(signup_id: str, decision: Decision, evidence: list[Evidence])
             "opening": decision.opening.to_dict() if decision.opening else None,
             "subject": decision.subject,
             "picks": [{"service": p.service, **p.reason.to_dict()} for p in decision.picks],
+            "sales_angle": decision.sales_angle.to_dict() if decision.sales_angle else None,
             "slots": decision.slots.model_dump(),
         },
         evidence=[dataclasses.asdict(e) for e in evidence],
@@ -358,7 +374,8 @@ async def run_signup(s: Services, signup_id: str) -> None:
     if settings.profile_builder == "react" and has_something_to_go_on:
         ctx.ledger.raise_cap(settings.budget_standard)
         set_state(signup_id, Status.RESEARCHING)
-        report = await read_report(s, ctx, email, name, persona)
+        known = settings.fast_path and person.matched and person.confidence >= settings.match_confidence_min
+        report = await read_report(s, ctx, email, name, persona, saved_only=known)
     if report is not None and not report.resolved:
         mark_fallback(ctx, "the profile agent couldn't identify them")
     if report is not None:
@@ -449,6 +466,7 @@ async def _guarded(s: Services, signup_id: str, work: Any) -> None:
 
 async def process_signup(s: Services, signup_id: str) -> None:
     await _guarded(s, signup_id, run_signup(s, signup_id))
+    await watcher.enroll(s, signup_id)  # After their email: a founder's watch never delays it.
 
 
 # ---- The second chance: an intent button or a "wrong guess?" click ----
@@ -489,9 +507,15 @@ async def run_intent(s: Services, signup_id: str, choice: str) -> None:
 
 async def process_intent(s: Services, signup_id: str, choice: str) -> None:
     await _guarded(s, signup_id, run_intent(s, signup_id, choice))
+    await watcher.enroll(s, signup_id)
 
 
 # ---- The sandbox pill: the signup's second call ----
+
+
+def mark_activated(signup: dict[str, Any], label: str) -> None:
+    if not signup.get("activated_at"):
+        set_state(signup["id"], Status.ACTIVATED, activated_at=time.time(), activated_pill=label)
 
 
 async def run_pill(s: Services, signup: dict[str, Any], pill: dict[str, Any]) -> dict[str, Any]:
@@ -530,10 +554,6 @@ async def run_pill(s: Services, signup: dict[str, Any], pill: dict[str, Any]) ->
             "request": {"endpoint": pill["endpoint"], "body": pill["body"]},
         }
         db.save_pill_run(token, pill["id"], result)
-        if not signup.get("activated_at"):
-            set_state(
-                signup["id"], Status.ACTIVATED, activated_at=time.time(),
-                activated_pill=pill["label"],
-            )
+        mark_activated(signup, pill["label"])
         return result
 

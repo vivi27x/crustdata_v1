@@ -14,7 +14,7 @@ Built at ContextCon 04 (Crustdata x Y Combinator), theme "Services, Replaced", c
 
 Solutions engineers build a custom proof of concept for each promising account. Vendors pay for that: about $123k-$138k base in the US, with one engineer covering about four account executives (sources in [docs/research.md](docs/research.md)). So it only happens for the biggest deals.
 
-Everyone else signs up, gets a key and the docs, doesn't know what to try first, and leaves. CrustFlow does that first job for every signup, for about 5 to 13 credits each.
+Everyone else signs up, gets a key and the docs, doesn't know what to try first, and leaves. CrustFlow does that first job for every signup, for about 3 to 13 credits each.
 
 ## What it does today
 
@@ -22,10 +22,10 @@ No one steps in between the signup and the finished work:
 
 1. **Screens the signup** for free: malformed, disposable, repeat inbox, internal and competitor addresses.
 2. **Finds the person** with a cheap name match at their email's company, so repeats and clear students stop here.
-3. **Researches them:** a ReAct agent writes a cited profile report, which becomes the evidence for everything after it. If it's late or wrong, a basic builder takes over.
+3. **Researches them:** a clear match takes the fast path, with three lookups at once. Anyone the name match can't place gets a ReAct agent, which writes a cited profile report that becomes the evidence for everything after it. If it's late or wrong, a basic builder takes over.
 4. **Decides** with Claude, using the vendor's persona and that evidence. Claude picks a segment from the vendor's fixed list and writes a short opening. Each claim must cite evidence from a real response, or it's dropped.
-5. **Does the work:** for Crustdata, a search built from fixed templates, with every value checked against autocomplete. It widens the search if results are thin, and says so in the email.
-6. **Delivers** the results, the curl and Python that produced them, and a sandbox where one click makes their second call.
+5. **Does the work:** for Supabase, a starter: SQL named after their company, written by our code from Claude's spec. For Crustdata, a search built from fixed templates, with every value checked against autocomplete. It widens the search if results are thin, and says so in the email.
+6. **Delivers** the work, the code that produced it, and a sandbox where one click runs it. The Supabase sandbox is real Postgres with pgvector in their browser, with no login.
 7. **Routes** high-fit accounts to sales with a credit estimate whose assumptions are printed.
 
 It asks the signup only when the answer would change the result, and it goes to a person only for exceptions: repeats, disposable domains and competitors.
@@ -41,7 +41,16 @@ Measured on 6 Nov 2026 against the live Crustdata API and Claude, with sending t
 | Staff engineer at a vector database startup, with a profile report | Builder, 0.85 on 9 of 9 runs | 10 real companies to try the API on | 12.85 | 8-11 s, plus about 3 minutes for the report |
 | Automation software company, role address only | Unknown, 0.30 | Asked with buttons | 2.15 | 6.3 s |
 
-The same signup gets a different result per company. Run as Supabase, no search runs, and they get the services that fit their work.
+The same signup gets a different result per company. Run as Supabase, no search runs, and they get the services that fit their work, plus a starter they can run:
+
+| Signup, run as Supabase | Claude decided | First result | Credits | Time |
+|---|---|---|---|---|
+| Engineer at a transcription startup | AI builders, 0.60 | Vector, Auth and Storage, with a transcript table and match function | 3.13 | 15.9 s |
+| Staff engineer at a vector database startup | AI builders, 0.70 | Not pitched pgvector: Database, Auth and MCP, with a table for the systems around their product | 3.13 | 16.1 s |
+| CTO at a mid-size data company | Larger companies, 0.80 | Compliance, Database and Auth, plus a sales brief with an opening angle and a dated hiring signal | 3.28 | 15.5 s |
+| Student researcher the name match missed | Solo builders, 0.75 | Went to the agent, then a starter | 8.92 | 130 s |
+
+Every starter above ran in Chrome: table, policy, sample rows, query and each button.
 
 ## Run it in one minute
 
@@ -77,8 +86,9 @@ flowchart TD
     C --> D[Repeat and student checks]
     D -->|repeat| H
     D -->|student| S[Free guide, no sales alert]
-    D --> L["ReAct agent writes the profile report (up to 4 minutes)"]
-    L -->|late or invalid| E[Basic builder]
+    D -->|clear match| E[Fast path: three lookups at once]
+    D -->|no match| L["ReAct agent writes the profile report (up to 4 minutes)"]
+    L -->|late or invalid| E
     L --> X[Report checks: repeat, student, unresolved]
     X -->|unresolved| Q[Ask with the vendor's buttons]
     E --> F
@@ -87,9 +97,10 @@ flowchart TD
     P[Vendor persona] --> F[Claude picks a segment, with cited reasons]
     F -->|not confident| Q
     F -->|data vendor| G[Search, relax, snap]
-    F -->|other vendor| M[Tailored message]
+    F -->|other vendor| M[Picks and a starter spec]
+    M --> T[Our code writes the SQL]
     G --> I[Email, code and sandbox]
-    M --> I
+    T --> I
     I --> R{High fit?}
     R -->|yes| J[Slack brief]
     R -->|no| K[Self-serve, 0 rep hours]
@@ -98,6 +109,7 @@ flowchart TD
 | Part | What it uses |
 |---|---|
 | Model | Claude (`claude-opus-5-5`) for one structured decision, with a rules fallback if it fails |
+| Sandbox | PGlite 0.2.17: real Postgres with pgvector, in the signup's browser. Nothing generated runs on our server |
 | Data | Crustdata: `/company/identify`, `/company/enrich`, `/person/search`, `/person/enrich`, `/job/search`, autocomplete, `/web/search/live` |
 | State | SQLite: signups, every call with its credits, identity claims and a response cache |
 | Runs on | FastAPI, one long-running process with one worker, because the rate limiter and live event stream live in memory |
@@ -111,6 +123,8 @@ flowchart TD
 - **The emailed code reproduces the emailed rows.** Results are never merged across retries.
 - **A company is a file.** Copy `app/personas/supabase.json` to add one: its services, who signs up and what to look for. Segments with a Crustdata playbook run a search, and the rest get the personal email.
 - **The report is the contract.** The profile agent writes a `user-profile/v1` report (`app/pipeline/profile_doc.py`), which a person can read and check. Set `PROFILE_BUILDER=react` to use it, and any failure falls back to the basic builder. `scripts/try_report.py <file>` runs a report through the real pipeline with sending off.
+- **Claude proposes a table, our code writes the SQL.** Names are checked, values are typed and quoted, and text from a public profile can't become a statement. A spec we can't make safe drops the code, and the email still goes.
+- **The code they read is the code they see run.** The sandbox runs the emailed SQL unchanged, and says plainly what it is: Postgres in the browser, not a Supabase project.
 - **Claude picks, the company supplies.** Services and links come from the company's file, so Claude can't invent a feature or a URL. A pick without real evidence is dropped.
 - **We check identity ourselves.** The agent can settle on a namesake, so we compare what it found with the email's domain and our own search before trusting it.
 - **Research isn't quoted back at people.** Claude never sees ruled-out namesakes or identity proof, GitHub trails stay out of emails, and contact details are masked.
@@ -129,6 +143,13 @@ flowchart TD
 | One vendor, hard-coded | Replaced with personas, so Claude decides what to look for from a description of the vendor |
 | The loop fills Python objects in two steps | Dropped once we saw its real output: a cited report holds more, and identity proof and caveats had nowhere to go |
 | **The loop's report is the profile, after a cheap check** | **Chosen.** Repeats and students stop for about 0.13 credits, not 7.42 |
+| The agent researches everyone | Replaced: 92-185 s per signup for the email's first lines. A name match was already enough for most people |
+| **A clear match skips the agent** | **Chosen.** About 15 s and 3.2 credits. The agent stays for the people the name match can't place |
+| Fetch the company's homepage on the fast path | Cut: it took over 6 s on real signups, and the emails were specific without it |
+| Claude writes the SQL | Rejected: free-form SQL could fail in front of the signup, and text from a profile could reach it |
+| **Claude fills a spec, our code writes the SQL** | **Chosen.** Every starter so far ran first time |
+| A server-side sandbox, or real Supabase projects | Rejected: running generated SQL on our server is a risk, and we can't create projects for a company we're imitating |
+| **Real Postgres in the browser** | **Chosen.** No server, no login, and no key |
 | Fit engineers into the existing segments | Failed: a full profile still stalled at 55%, because selling and recruiting don't describe them |
 | **A builder segment** | **Chosen.** 85% on 9 of 9 runs |
 
@@ -165,6 +186,7 @@ The probe checks our assumptions against the real API and prints the table for `
 | `CRUSTDATA_API_KEY` | Your Crustdata key |
 | `VENDOR_PERSONA` | The company to run as: a file in `app/personas/` |
 | `PROFILE_BUILDER` | `basic`, or `react` to run the profile agent |
+| `FAST_PATH` | `true` by default: a clear name match skips the agent |
 | `ANTHROPIC_API_KEY`, `LLM_MODEL` | Claude. Without a key, the rules classifier runs |
 | `ANTHROPIC_WORKSPACE_ID` | Only for a key that isn't scoped to a workspace |
 | `EMAIL_LIVE`, `EMAIL_API_KEY`, `EMAIL_FROM`, `EMAIL_ALLOWLIST` | Resend. Real sends go only to allowlisted addresses |

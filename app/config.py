@@ -24,10 +24,11 @@ class Settings(BaseSettings):
     anthropic_workspace_id: str = ""
     vendor_persona: str = "crustdata"
     profile_builder: str = "basic"  # basic | react
+    fast_path: bool = True  # A clear name match skips the agent. Off runs the agent on everyone.
     profile_timeout_s: float = 240.0  # One agent run, from when its turn starts. Queuing doesn't count.
     report_queue_max: int = 3  # Signups waiting behind the running agent, before we stop queuing them.
     llm_model: str = "claude-opus-5-5"
-    llm_timeout_s: float = 15.0
+    llm_timeout_s: float = 25.0  # The output now includes a starter spec, so it runs longer.
 
     # Delivery. Both are off by default: nothing leaves the app until someone opts in.
     email_api_key: str = ""
@@ -53,6 +54,17 @@ class Settings(BaseSettings):
     budget_standard: float = 15.0
     sandbox_pill_limit: int = 3
     global_credit_cap: float = 2000.0
+
+    # Founder watch. Watches commit the account to recurring spend, so on the real API nothing is
+    # created until WATCH_LIVE is on. The simulator always creates them.
+    watch_founders: bool = True
+    watch_live: bool = False
+    watch_every_hours: int = 24  # How often Crustdata checks each watch. Price doesn't depend on it.
+    watch_poll_s: float = 3600.0  # How often we read new runs. 0 means only the dashboard's button.
+    watch_confidence_min: float = 0.85  # Above a name-only match: never watch someone who may be a namesake.
+    watch_startup_max_headcount: int = 500
+    signal_confidence_min: float = 0.7
+    signal_email_cooldown_days: float = 7.0
 
     # Decision thresholds
     match_confidence_min: float = 0.8

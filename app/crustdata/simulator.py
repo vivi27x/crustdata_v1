@@ -11,8 +11,10 @@ links point at example.com.
 from __future__ import annotations
 
 import asyncio
+import datetime
 import json
 import random
+import re
 from collections import Counter
 from typing import Any
 
@@ -318,6 +320,7 @@ class SimulatorTransport(httpx.AsyncBaseTransport):
         self.latency = latency
         self.world = World()
         self.world.people.extend(self._cast())
+        self.watches = Watches()
         self.routes = {
             "/person/identify": lambda _: _error(
                 403, "permission_error", "You do not have permission to access /person/identify."
@@ -334,14 +337,18 @@ class SimulatorTransport(httpx.AsyncBaseTransport):
         }
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        handler = self.routes.get(request.url.path)
-        if handler is None:
-            return _error(404, "not_found", request.url.path)
+        path = request.url.path
+        handler = self.routes.get(path)
+        if handler is None and not path.startswith("/watch/"):
+            return _error(404, "not_found", path)
         if self.latency:
             await asyncio.sleep(random.uniform(0.12, 0.5))
         await request.aread()
         try:
-            return handler(json.loads(request.content))
+            body = json.loads(request.content) if request.content else {}
+            if handler is None:
+                return self.watches.handle(request.method, path, body, self.world)
+            return handler(body)
         except (KeyError, TypeError, ValueError) as exc:
             return _error(400, "invalid_request", f"Malformed request: {exc}")
 
@@ -559,3 +566,161 @@ class SimulatorTransport(httpx.AsyncBaseTransport):
             "success": True, "query": query, "results": rows,
             "metadata": {"total_results": len(rows), "failed_pages": [], "empty_pages": []},
         }, headers={"x-credits-used": "1"})
+
+
+# ---- Watches ----
+
+WATCH_PATH = re.compile(r"^/watch/(person|company)(?:/(\d+)(?:/runs(?:/(\d+)/summary)?)?)?$")
+PRICE_PER_NOTIFICATION = 5.0  # The documented rate at the default 30-day freshness.
+
+# What `simulate` can make happen, for the dashboard's buttons and the tests.
+ACTIVITY = {
+    "company": ("funding", "news", "investor"),
+    "person": ("role", "headline"),
+}
+
+
+def _today() -> str:
+    return datetime.date.today().isoformat()
+
+
+class Watches:
+    """Entity watches, shaped like /watch/{dataset}. A run only happens when `simulate` makes one.
+
+    Like the real thing, creating a watch starts a free baseline run whose sample has empty
+    `changes`, and later runs report each change with the subject's current record.
+    """
+
+    def __init__(self) -> None:
+        self.items: dict[int, dict[str, Any]] = {}
+        self.next_id = 70000
+        self.next_run = 900000
+
+    def handle(self, method: str, path: str, body: dict[str, Any], world: "World") -> httpx.Response:
+        found = WATCH_PATH.match(path)
+        if not found:
+            return _error(404, "not_found", path)
+        dataset, watch_id, run_id = found.group(1), found.group(2), found.group(3)
+        if watch_id is None:
+            return self._create(dataset, body, world) if method == "POST" else _error(405, "invalid_request", method)
+        watch = self.items.get(int(watch_id))
+        if watch is None or watch["dataset"] != dataset:
+            return _error(404, "not_found", "Watch not found")
+        if method == "DELETE":
+            watch["status"] = "cancelled"
+            return httpx.Response(204)
+        if run_id is not None:
+            run = next((r for r in watch["runs"] if r["id"] == int(run_id)), None)
+            return httpx.Response(200, json=run) if run else _error(404, "not_found", "Run not found")
+        if path.endswith("/runs"):
+            runs = [{k: v for k, v in r.items() if k != "notifications"} for r in reversed(watch["runs"])]
+            return httpx.Response(200, json={"runs": runs, "next_cursor": None, "total_count": len(runs)})
+        return httpx.Response(200, json={k: v for k, v in watch.items() if k not in ("runs", "subject")})
+
+    def _create(self, dataset: str, body: dict[str, Any], world: "World") -> httpx.Response:
+        for key in ("entities", "track", "config", "notifications"):
+            if key not in body:
+                return _error(400, "invalid_request", f"{key} is required")
+        subject = self._resolve(dataset, body["entities"], world)
+        self.next_id += 1
+        watch = {
+            "id": self.next_id, "kind": "entity", "dataset": dataset, "status": "active",
+            "entities": body["entities"], "track": body["track"], "fields": body.get("fields"),
+            "config": body["config"], "notifications": body["notifications"], "created_at": _today(),
+            "subject": subject, "runs": [],
+        }
+        self.items[watch["id"]] = watch
+        sample = [{"uid": f"{dataset}_baseline_{watch['id']}", "changes": [], "record": subject}] if subject else []
+        self._run(watch, sample, credits=0.0)  # The baseline is free and fires on nothing.
+        return httpx.Response(200, json={k: v for k, v in watch.items() if k not in ("runs", "subject")})
+
+    @staticmethod
+    def _resolve(dataset: str, entities: dict[str, Any], world: "World") -> dict[str, Any] | None:
+        if dataset == "person":
+            urls = entities.get("professional_network_profile_urls", [])
+            person = next(
+                (p for p in world.people
+                 if p["social_handles"]["professional_network_identifier"]["profile_url"] in urls),
+                None,
+            )
+            return json.loads(json.dumps(person)) if person else None
+        ids = set(entities.get("crustdata_company_ids", []))
+        domains = set(entities.get("domains", []))
+        company = next(
+            (c for c in world.companies
+             if c["crustdata_company_id"] in ids or c["basic_info"]["primary_domain"] in domains),
+            None,
+        )
+        if company is None:
+            return None
+        record = {k: v for k, v in company.items() if not k.startswith("_")}
+        record.setdefault("news", [])
+        return json.loads(json.dumps(record))
+
+    def _run(self, watch: dict[str, Any], notifications: list[dict[str, Any]], credits: float) -> dict[str, Any]:
+        self.next_run += 1
+        run = {
+            "id": self.next_run, "started_at": _today(), "completed_at": _today(), "status": "SUCCESS",
+            "records_searched": 1, "records_matched": 1 if watch["subject"] else 0,
+            "records_after_filter": len(notifications), "new_records_count": len(notifications),
+            "credits_deducted": credits, "notification_http_status": None,
+            "notifications": [{
+                "sent_at": _today(), "http_status": None,
+                "payload": {
+                    "subscription_id": watch["id"], "event_type": f"indb:entity:{watch['dataset']}",
+                    "timestamp": _today(), "notifications": notifications,
+                },
+            }] if notifications else [],
+        }
+        watch["runs"].append(run)
+        return run
+
+    def simulate(self, watch_id: int, kind: str) -> dict[str, Any]:
+        """Makes one change happen to the watched subject, and the run that reports it."""
+        watch = self.items[watch_id]
+        record = watch["subject"]
+        if watch["status"] != "active" or record is None:
+            raise ValueError("that watch isn't active")
+        changes = self._change(watch["dataset"], kind, record)
+        run_id = self.next_run + 1
+        uid = f"{watch['dataset']}_{watch_id}_{run_id}"
+        return self._run(watch, [{"uid": uid, "changes": changes, "record": record}], credits=PRICE_PER_NOTIFICATION)
+
+    @staticmethod
+    def _change(dataset: str, kind: str, record: dict[str, Any]) -> list[dict[str, Any]]:
+        if dataset == "company":
+            name = record["basic_info"]["name"]
+            funding = record.setdefault("funding", {})
+            if kind == "funding":
+                rounds = ["pre_seed", "seed", "series_a", "series_b", "series_c", "series_d"]
+                before = funding.get("last_round_type") or ""
+                after = rounds[min(rounds.index(before) + 1, len(rounds) - 1)] if before in rounds else "seed"
+                total_before = funding.get("total_investment_usd")
+                total_after = (total_before or 0) + 30000000
+                funding.update(last_round_type=after, total_investment_usd=total_after, last_fundraise_date=_today())
+                return [
+                    {"field": "funding.last_round_type", "type": "changed", "from": before or None, "to": after},
+                    {"field": "funding.total_investment_usd", "type": "changed", "from": total_before, "to": total_after},
+                ]
+            if kind == "investor":
+                investor = "Example Ventures"
+                funding.setdefault("investors", []).append(investor)
+                return [{"field": "funding.investors", "type": "added", "new_elements": [investor]}]
+            article = {
+                "title": f"{name} launches an agent platform for revenue teams",
+                "article_url": f"https://example.com/news/{record['crustdata_company_id']}-{len(record.get('news', []))}",
+                "published_at": _today(),
+            }
+            record.setdefault("news", []).append(article)
+            return [{"field": "news", "type": "added", "new_elements": [article]}]
+        profile = record["basic_profile"]
+        if kind == "headline":
+            before = profile.get("headline", "")
+            profile["headline"] = f"{before} | Hiring engineers".strip(" |")
+            return [{"field": "basic_profile.headline", "type": "changed", "from": before, "to": profile["headline"]}]
+        role = {
+            "name": "Lumen Labs", "title": "Co-Founder & CEO", "company_name": "Lumen Labs",
+            "company_website_domain": "lumenlabs.example", "start_date": _today()[:7] + "-01",
+        }
+        record["experience"]["employment_details"]["current"].insert(0, role)
+        return [{"field": "experience.employment_details.current", "type": "added", "new_elements": [role]}]

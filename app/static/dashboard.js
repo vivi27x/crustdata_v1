@@ -63,6 +63,7 @@ function renderSignups() {
     ].filter(Boolean).join(" · ");
     button.append(meta);
     if (s.fallback) button.append(el("span", "signup-fallback", "Basic profile"));
+    if (s.founder) button.append(el("span", "signup-founder", "Founder, watched"));
     button.addEventListener("click", () => select(s.id));
     li.append(button);
     return li;
@@ -137,6 +138,7 @@ function renderDetail(signup) {
   renderSandboxTab(signup);
   renderSalesTab(signup);
   renderWhyTab(signup);
+  renderWatchTab(signup);
   showTab(app.tab);
 }
 
@@ -211,6 +213,10 @@ function renderSalesTab(signup) {
     reasons.append(li);
   });
   card.append(reasons);
+  if (brief.angle) {
+    const sources = brief.angle.citations.map((c) => c.citation).join("; ");
+    card.append(el("h4", "", "How to open"), el("p", "", `${brief.angle.claim} (${sources})`));
+  }
   if (brief.fallback) card.append(el("h4", "", "Basic profile only"), el("p", "", `${brief.fallback}. Check the details before acting on this.`));
   if (brief.match_note) card.append(el("h4", "", "Identity"), el("p", "", brief.match_note));
   if (brief.credits_per_month !== null && brief.credits_per_month !== undefined) {
@@ -290,10 +296,101 @@ function renderWhyTab(signup) {
   target.replaceChildren(...(parts.length ? parts : [emptyTab("Nothing to show", "This signup stopped before any decision was needed.")]));
 }
 
+const STRENGTH = { strong: "Strong signal", weak: "Weak signal", noise: "Noise" };
+
+async function renderWatchTab(signup) {
+  const target = $("tab-watch");
+  let watch;
+  try {
+    watch = await api(`/api/signups/${signup.id}/watch`);
+  } catch {
+    return; /* The next event retries. */
+  }
+  if (app.selected !== signup.id) return;
+  if (!watch.high_value) {
+    target.replaceChildren(emptyTab("Not watched", `Founder watch: ${watch.mode}. Only founders and CEOs of startups, matched with confidence, are watched.`));
+    return;
+  }
+  const parts = [];
+  const who = el("section", "why-section");
+  who.append(el("h3", "", `High value: ${watch.high_value.role}`));
+  watch.high_value.reasons.forEach((r) => {
+    const p = el("p", "", r.claim);
+    r.citations.forEach((c) => p.append(el("span", "cite", `${c.value} (${c.citation})`)));
+    who.append(p);
+  });
+  if (watch.stopped) who.append(el("p", "cite", "They asked us to stop, so their watches are cancelled."));
+  parts.push(who);
+
+  const watches = el("section", "why-section");
+  watches.append(el("h3", "", `Watches (${watch.mode})`));
+  const list = el("ul");
+  watch.watches.forEach((w) => {
+    const li = el("li", "", `${w.dataset}: ${w.status}${w.crustdata_id ? `, Crustdata watch ${w.crustdata_id}` : ""}${w.detail ? `. ${w.detail}` : ""}`);
+    li.append(el("span", "cite", w.subject));
+    if (watch.can_simulate && w.status === "active") {
+      const kinds = w.dataset === "company" ? [["funding", "Funding round"], ["investor", "New investor"], ["news", "In the news"]] : [["role", "New role"], ["headline", "New headline"]];
+      const row = el("div", "watch-actions");
+      kinds.forEach(([kind, label]) => {
+        const button = el("button", "", `Simulate: ${label}`);
+        button.addEventListener("click", async () => {
+          button.disabled = true;
+          try { await post(`/api/watches/${w.id}/simulate?kind=${kind}`); } finally { button.disabled = false; }
+          renderWatchTab(app.detail);
+        });
+        row.append(button);
+      });
+      li.append(row);
+    }
+    list.append(li);
+  });
+  watches.append(list);
+  const actions = el("div", "watch-actions");
+  const check = el("button", "", "Check watches now");
+  check.addEventListener("click", async () => {
+    check.disabled = true;
+    try { await post("/api/watch/poll"); } finally { check.disabled = false; }
+    renderWatchTab(app.detail);
+  });
+  actions.append(check);
+  if (watch.has_user_md) {
+    const link = el("a", "", "Open user.md");
+    link.href = `/api/signups/${signup.id}/user.md`;
+    link.target = "_blank";
+    actions.append(link);
+  }
+  watches.append(actions);
+  parts.push(watches);
+
+  const activity = el("section", "why-section");
+  activity.append(el("h3", "", "New activity"));
+  if (!watch.events.length) activity.append(el("p", "cite", "Nothing yet. Crustdata reports a change on the run after it happens."));
+  watch.events.forEach((e) => {
+    const box = el("div", "watch-event");
+    (e.facts || []).forEach((f) => box.append(el("p", "", f.text), el("span", "cite", [f.source, f.field, f.date].filter(Boolean).join(", "))));
+    const j = e.judgement;
+    if (j) {
+      const by = j.decided_by === "llm" ? "Claude" : "rules";
+      box.append(el("p", "", `${STRENGTH[j.strength] || j.strength}, ${j.relevant ? "relevant" : "not relevant"} (${Math.round(j.confidence * 100)}%, ${by})`));
+      if (j.why) box.append(el("span", "cite", j.why.claim));
+    }
+    box.append(el("p", "cite", e.outcome || e.status));
+    if (e.email_subject) {
+      const link = el("a", "", `Email: ${e.email_subject}`);
+      link.href = `/api/watch/events/${encodeURIComponent(e.uid)}/email`;
+      link.target = "_blank";
+      box.append(link);
+    }
+    activity.append(box);
+  });
+  parts.push(activity);
+  target.replaceChildren(...parts);
+}
+
 function showTab(name) {
   app.tab = name;
   document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
-  ["email", "sandbox", "sales", "why"].forEach((tab) => ($(`tab-${tab}`).hidden = tab !== name));
+  ["email", "sandbox", "sales", "why", "watch"].forEach((tab) => ($(`tab-${tab}`).hidden = tab !== name));
   updateHash();
 }
 

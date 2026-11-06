@@ -55,6 +55,17 @@ class Settings(BaseSettings):
     sandbox_pill_limit: int = 3
     global_credit_cap: float = 2000.0
 
+    # Founder watch. Watches commit the account to recurring spend, so on the real API nothing is
+    # created until WATCH_LIVE is on. The simulator always creates them.
+    watch_founders: bool = True
+    watch_live: bool = False
+    watch_every_hours: int = 24  # How often Crustdata checks each watch. Price doesn't depend on it.
+    watch_poll_s: float = 3600.0  # How often we read new runs. 0 means only the dashboard's button.
+    watch_confidence_min: float = 0.85  # Above a name-only match: never watch someone who may be a namesake.
+    watch_startup_max_headcount: int = 500
+    signal_confidence_min: float = 0.7
+    signal_email_cooldown_days: float = 7.0
+
     # Decision thresholds
     match_confidence_min: float = 0.8
     classify_confidence_min: float = 0.6

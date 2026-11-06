@@ -213,3 +213,11 @@ button:focus-visible, input:focus-visible, a:focus-visible, summary:focus-visibl
 .signup-fallback { grid-column: 1 / -1; justify-self: start; padding: 1px 7px; border-radius: 9px; background: var(--warn-soft); color: var(--warn); font-size: 11px; font-weight: 600; }
 .detail-fallback { margin: 6px 0 0; padding: 6px 10px; border-radius: 6px; background: var(--warn-soft); color: var(--warn); font-size: 13px; }
 .log-row.kind-fallback { background: var(--warn-soft); border-left-color: var(--warn); }
+
+.signup-founder { grid-column: 1 / -1; justify-self: start; padding: 1px 7px; border-radius: 9px; background: var(--accent-soft); color: var(--accent); font-size: 11px; font-weight: 600; }
+.watch-event { margin-bottom: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
+.watch-event p { margin: 0 0 4px; }
+.watch-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0 4px; }
+.watch-actions button { padding: 6px 8px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; }
+.watch-actions button:disabled { opacity: 0.6; cursor: progress; }
+.watch-actions a { color: var(--accent); font-weight: 600; }

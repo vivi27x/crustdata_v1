@@ -272,3 +272,18 @@ Still open:
 - The academic playbook on real data, because `scholar-articles` is returning 503.
 - Delivery to a real inbox, and real Slack posts.
 - The Docker image. Docker isn't installed on the build machine, so it has never been built.
+
+## Watching founders
+
+### Crustdata already has watchers, so we didn't build polling of enrich
+- **Problem:** we wanted to hear when a high-value signup's company raises, hires or makes news. Re-enriching every founder on a schedule would cost 2 to 3 credits each time, changed or not.
+- **Worked:** entity watches (`POST /watch/person`, `/watch/company`). Creating one is free, the first run is a free baseline, and after that it's 5 credits per changed subject at the 30-day freshness. A `track` with `or` groups covers several fields in one watch, and `keys: ["article_url"]` stops a reposted article from billing twice.
+- **Tried:** webhooks. We have no public URL (ngrok fails on campus), so watches are pull-only (`notifications: []`) and we read `GET /watch/{dataset}/{id}/runs` and each run's `/summary`. Both are free.
+
+### A watch must never be started on a guess
+- **Problem:** a wrong-person match would mean emailing someone about a stranger's funding round, and paying for it.
+- **Worked:** rules only, at 0.85 match confidence (above a name-only match), with a profile URL. "Founder's Office", "Founding Engineer", "Product Owner" and "Advisor to founders" don't count. Late-stage, public and very large companies aren't startups.
+
+### The facts in a signal email come from code, not Claude
+- **Problem:** "Congrats on your Series B" is exactly the claim a model might invent.
+- **Worked:** code turns Crustdata's diff into facts (S1, S2...) and Claude can only cite them. An opening that cites no S row is dropped, and so is the email. The prompt forbids saying we watch or track anyone.

@@ -33,6 +33,17 @@ S = {
 }
 
 
+# Which part of a starter each service explains.
+BLOCK_FOR = {
+    "database": "table", "vector": "vector", "auth": "policy", "compliance": "policy", "realtime": "realtime",
+    "queues": "queues", "cron": "cron",
+}
+SECTION_COLOURS = {
+    "table": "#a5b4fc", "vector": "#7dd3fc", "policy": "#86efac", "realtime": "#f9a8d4", "queues": "#fcd34d",
+    "cron": "#fdba74", "note": "#c4b5fd", "seed": "#8a8fa8",
+}
+
+
 def _service_row(pick: Pick, persona: VendorPersona) -> dict[str, Any] | None:
     """The name and link come from the vendor's own list, so Claude can't invent a feature or a URL."""
     service = persona.service(pick.service)
@@ -69,15 +80,62 @@ def call_to_action(persona: VendorPersona, starter: dict[str, Any] | None, sandb
     return [{"label": persona.cta_label or "Get started", "url": persona.cta_url, "primary": "1"}] if persona.cta_url else []
 
 
-def _starter_block(persona: VendorPersona, starter: dict[str, Any] | None) -> dict[str, str] | None:
+def _section(block: dict[str, str], title: str, why: str, url: str = "", note: str = "") -> dict[str, Any]:
+    return {
+        "title": title, "why": why, "url": url, "note": note, "color": SECTION_COLOURS[block["id"]],
+        "code": highlight.sql(block["code"]) if block["code"] else "",
+    }
+
+
+def blueprint(decision: Decision, persona: VendorPersona, starter: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every pick sits on the lines it adds, so the code explains itself.
+
+    Sections follow the order the SQL runs in, not the order Claude ranked the picks. Names and links
+    come from the vendor's list. A pick that adds no SQL still appears, with its reason and no code.
+    """
+    placed: dict[str, Pick] = {}
+    unplaced: list[Pick] = []
+    for pick in decision.picks:
+        block = BLOCK_FOR.get(pick.service)
+        if block and block not in placed:
+            placed[block] = pick
+        else:
+            unplaced.append(pick)
+
+    def explained(block: dict[str, str], title: str, why: str, note: str = "") -> dict[str, Any]:
+        pick = placed.get(block["id"])
+        service = persona.service(pick.service) if pick else None
+        return _section(block, service.name, pick.reason.claim, service.url, note) if pick and service else _section(block, title, why, note=note)
+
+    company = starter.get("company")
+    named = f", named for {company}." if company else "."
+    needs_project = f"Needs a {persona.name} project, so the browser sandbox skips this part."
+    sections = []
+    for block in starter["blocks"]:
+        if block["id"] == "table":
+            sections.append(explained(block, "Your table", f"{starter['purpose'].rstrip('.')}{named}"))
+        elif block["id"] == "policy":
+            sections.append(explained(block, "Row Level Security", "On every starter, so each user only sees their own rows."))
+        elif block["id"] != "seed":
+            sections.append(explained(block, block["id"].title(), ""))
+    for pick in unplaced:
+        service = persona.service(pick.service)
+        if service:
+            sections.append(_section({"id": "note", "code": ""}, service.name, pick.reason.claim, service.url))
+    sections += [explained(block, block["id"].title(), "", needs_project) for block in starter.get("project_blocks", [])]
+    seed = next((block for block in starter["blocks"] if block["id"] == "seed"), None)
+    if seed:
+        sections.append(_section(seed, "Sample rows", "Invented, so you have something to query straight away."))
+    return sections
+
+
+def _starter_context(decision: Decision, persona: VendorPersona, starter: dict[str, Any] | None) -> dict[str, Any] | None:
     if not starter:
         return None
-    project_only = starter["project_only_sql"]
-    needs_project = f"\n\n-- These lines need a {persona.name} project.\n{project_only}" if project_only else ""
     mcp = persona.service("mcp")
     return {
         "file": f"{starter['table']}.sql",
-        "sql": highlight.sql(starter["sql"] + needs_project),
+        "sections": blueprint(decision, persona, starter),
         "prompt": starter["mcp_prompt"],
         "mcp_url": mcp.url if mcp else "",
     }
@@ -107,7 +165,7 @@ def feature_match(
         } if rows else None,
         "cite": citations(decision),
         "cta": call_to_action(persona, starter, sandbox_url),
-        "starter": _starter_block(persona, starter),
+        "starter": _starter_context(decision, persona, starter),
         "sandbox_url": sandbox_url,
         "intent_url": intent_url,
     }

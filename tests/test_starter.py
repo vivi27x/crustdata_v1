@@ -11,7 +11,7 @@ from app import db
 from app.config import get_settings
 from app.llm import LLMOutput, output_schema, system_prompt
 from app.main import app
-from app.models import StarterSpec, Status
+from app.models import Decision, Evidence, Pick, Playbook, Reason, Slots, StarterSpec, Status
 from app.personas import load_personas
 from app.pipeline import email_view, highlight, starter
 from app.pipeline.run import process_signup, run_pill  # noqa: F401
@@ -279,7 +279,69 @@ async def test_the_email_carries_the_starter_and_the_sandbox_link(services):
 
 async def test_the_email_and_the_sandbox_run_the_same_sql(services):
     signup = await run(services, with_starter())
-    assert signup["starter"]["sql"] in plain(signup["email_html"])
+    built = signup["starter"]
+    page = plain(signup["email_html"])
+    assert all(block["code"] in page for block in built["blocks"])
+    assert built["sql"].split("\n\n", 1)[1] == "\n\n".join(block["code"] for block in built["blocks"])
+
+
+@pytest.mark.parametrize("picks", [(), ("vector",), ("vector", "realtime", "auth")], ids=["plain", "vector", "everything"])
+def test_the_sections_read_in_an_order_that_runs(picks):
+    """Someone may copy the email from top to bottom, so the extension must come before the table."""
+    code = "\n\n".join(block["code"] for block in build(picks=picks)["blocks"])
+    order = [code.find(text) for text in ("create table", "enable row level security", "insert into")]
+    assert order == sorted(order) and -1 not in order
+    if "vector" in picks:
+        assert code.find("create extension") < code.find("create table") < code.find("create index") < code.find("create function")
+
+
+def pick(service):
+    return Pick(service, Reason(f"Why {service} fits.", [Evidence("E1", "company/enrich", "headcount.total", "9")]))
+
+
+def sections_for(services_picked, **changes):
+    decision = Decision(Playbook.MESSAGE, 0.9, [], Slots(), "llm", picks=[pick(s) for s in services_picked])
+    built = starter.compile_starter(spec(**changes), services_picked, SUPABASE, "Acme", "Priya Sharma")
+    return email_view.blueprint(decision, SUPABASE, built)
+
+
+def test_a_pick_sits_on_the_lines_it_adds():
+    sections = sections_for(["vector", "auth", "realtime"])
+    by_title = {s["title"]: s for s in sections}
+    vector = next(s for s in sections if "Why vector fits." == s["why"])
+    assert "create function match_acme_tickets" in plain(vector["code"])
+    assert "enable row level security" in plain(next(s for s in sections if s["why"] == "Why auth fits.")["code"])
+    assert "supabase_realtime" in plain(next(s for s in sections if s["why"] == "Why realtime fits.")["code"])
+    assert "Your table" in by_title and "Sample rows" in by_title
+
+
+def test_sections_use_the_vendors_names_and_links_not_claudes():
+    section = next(s for s in sections_for(["vector"]) if s["why"] == "Why vector fits.")
+    service = SUPABASE.service("vector")
+    assert (section["title"], section["url"]) == (service.name, service.url)
+
+
+def test_a_pick_with_no_sql_still_appears_with_its_reason():
+    section = next(s for s in sections_for(["storage"]) if s["why"] == "Why storage fits.")
+    assert section["code"] == "" and section["title"] == SUPABASE.service("storage").name
+
+
+def test_two_picks_on_one_block_both_appear():
+    whys = [s["why"] for s in sections_for(["auth", "compliance"])]
+    assert "Why auth fits." in whys and "Why compliance fits." in whys
+
+
+def test_row_level_security_is_explained_even_when_nobody_picked_it():
+    assert any(s["title"] == "Row Level Security" for s in sections_for(["vector"]))
+
+
+def test_a_section_needing_a_real_project_says_so():
+    section = next(s for s in sections_for(["queues"]) if s["why"] == "Why queues fits.")
+    assert "sandbox skips this part" in section["note"] and "pgmq.create" in plain(section["code"])
+
+
+def test_sample_rows_come_last():
+    assert sections_for(["vector", "queues"])[-1]["title"] == "Sample rows"
 
 
 def test_colouring_never_changes_the_code():

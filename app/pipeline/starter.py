@@ -195,34 +195,32 @@ def _heading(company: str, vendor: str, purpose: str) -> str:
     return "\n".join(f"-- {line}" for line in lines)
 
 
-def _sql(company: str, vendor: str, purpose: str, table: str, columns: list[StarterColumn], seeds: list[list[str]], picks: set[str]) -> str:
+def _blocks(table: str, columns: list[StarterColumn], seeds: list[list[str]], picks: set[str]) -> list[dict[str, str]]:
+    """The SQL in the order it has to run, named so an email can explain each part."""
     vector = "vector" in picks
-    realtime = _fit("alter publication supabase_realtime", f"add table {table};")
+    extension = "create extension if not exists vector;\n\n" if vector else ""
     index = _fit(f"create index on {table}", "using hnsw (embedding vector_cosine_ops);")
-    parts = [
-        _heading(company, vendor, purpose),
-        *(["create extension if not exists vector;"] if vector else []),
-        _table_sql(table, columns, vector),
-        *([index] if vector else []),
-        _policy_sql(table),
-        *([realtime] if "realtime" in picks else []),
-        *([_match_sql(table)] if vector else []),
-        _seed_sql(table, columns, seeds),
-    ]
-    return "\n\n".join(parts)
+    blocks = [{"id": "table", "code": extension + _table_sql(table, columns, vector)}]
+    if vector:
+        blocks.append({"id": "vector", "code": f"{index}\n\n{_match_sql(table)}"})
+    blocks.append({"id": "policy", "code": _policy_sql(table)})
+    if "realtime" in picks:
+        blocks.append({"id": "realtime", "code": _fit("alter publication supabase_realtime", f"add table {table};")})
+    blocks.append({"id": "seed", "code": _seed_sql(table, columns, seeds)})
+    return blocks
 
 
-def _project_only_sql(table: str, picks: set[str]) -> str:
+def _project_blocks(table: str, picks: set[str]) -> list[dict[str, str]]:
     """Extensions the sandbox's Postgres doesn't have, so these lines only run on a real project."""
-    parts = []
+    blocks = []
     if "queues" in picks:
-        parts.append(f"create extension if not exists pgmq;\nselect pgmq.create('{table}_jobs');")
+        blocks.append({"id": "queues", "code": f"create extension if not exists pgmq;\nselect pgmq.create('{table}_jobs');"})
     if "cron" in picks:
-        parts.append(
+        blocks.append({"id": "cron", "code": (
             "create extension if not exists pg_cron;\n"
             f"select cron.schedule(\n  '{table}_nightly', '0 3 * * *',\n  $$vacuum analyze {table}$$\n);"
-        )
-    return "\n\n".join(parts)
+        )})
+    return blocks
 
 
 def _mcp_prompt(vendor: str, purpose: str, table: str, columns: list[StarterColumn], picks: set[str]) -> str:
@@ -317,12 +315,16 @@ def compile_starter(
         f"select {names}, {similarity} from match_{table}($1::vector, 5)" if vector
         else f"select {names} from {table} order by created_at desc limit 5"
     )
+    blocks = _blocks(table, columns, seeds, chosen)
+    project_blocks = _project_blocks(table, chosen)
     return {
         "table": table,
         "purpose": purpose,
         "company": company,
-        "sql": _sql(company, persona.name, purpose, table, columns, seeds, chosen),
-        "project_only_sql": _project_only_sql(table, chosen),
+        "sql": "\n\n".join([_heading(company, persona.name, purpose), *(b["code"] for b in blocks)]),
+        "blocks": blocks,
+        "project_blocks": project_blocks,
+        "project_only_sql": "\n\n".join(b["code"] for b in project_blocks),
         "mcp_prompt": _mcp_prompt(persona.name, purpose, table, columns, chosen),
         "vector": vector,
         "realtime": "realtime" in chosen,

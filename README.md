@@ -49,7 +49,7 @@ The same signup gets a different result per company. Run as Supabase, no search 
 | Engineer at a transcription startup | AI builders, 0.60 | Vector, Auth and Storage, with a transcript table and match function | 3.13 | 15.9 s |
 | Staff engineer at a vector database startup | AI builders, 0.70 | Not pitched pgvector: Database, Auth and MCP, with a table for the systems around their product | 3.13 | 16.1 s |
 | CTO at a mid-size data company | Larger companies, 0.80 | Compliance, Database and Auth, plus a sales brief with an opening angle and a dated hiring signal | 3.28 | 15.5 s |
-| Student researcher the name match missed | Solo builders, 0.75 | Went to the agent, then a starter | 8.92 | 130 s |
+| Student researcher the name match missed | Solo builders, 0.80 | Went to the agent, then a starter | 9.87 | 81 s |
 
 Every starter above ran in Chrome: table, policy, sample rows, query and each button.
 
@@ -126,6 +126,7 @@ flowchart TD
 - **The report is the contract.** The profile agent writes a `user-profile/v1` report (`app/pipeline/profile_doc.py`), which a person can read and check. Set `PROFILE_BUILDER=react` to use it, and any failure falls back to the basic builder. `scripts/try_report.py <file>` runs a report through the real pipeline with sending off.
 - **Claude proposes a table, our code writes the SQL.** Names are checked, values are typed and quoted, and text from a public profile can't become a statement. A spec we can't make safe drops the code, and the email still goes.
 - **The code they read is the code they see run.** The sandbox runs the emailed SQL unchanged, and says plainly what it is: Postgres in the browser, not a Supabase project.
+- **The email is a blueprint.** Each service sits on the lines of SQL it adds, so the reasons and the code are one thing.
 - **Claude picks, the company supplies.** Services and links come from the company's file, so Claude can't invent a feature or a URL. A pick without real evidence is dropped.
 - **We check identity ourselves.** The agent can settle on a namesake, so we compare what it found with the email's domain and our own search before trusting it.
 - **Research isn't quoted back at people.** Claude never sees ruled-out namesakes or identity proof, GitHub trails stay out of emails, and contact details are masked.

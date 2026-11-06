@@ -19,7 +19,7 @@ import yaml
 from app.llm import STRENGTHS, LLMFailure, LLMSignal
 from app.models import Company, Evidence, Person, Pick, Reason
 from app.pipeline import profile_doc
-from app.pipeline.email_view import call_to_action
+from app.pipeline.email_view import SECTION_COLOURS, call_to_action
 from app.personas import VendorPersona
 
 ACTIVITY = "Recent activity"
@@ -318,13 +318,7 @@ def email_context(
             "title": judgement.subject or f"Your next step with {persona.name}",
             "line": judgement.opening.claim if judgement.opening else "",
         },
-        "card": {
-            "title": "Where we'd start now",
-            "sub": f"Chosen for this from everything {persona.name} offers.",
-            "rows": rows,
-            "footer": f"See everything {persona.name} offers",
-            "footer_url": persona.cta_url,
-        } if rows else None,
+        "sections": [{"title": row["a"], "why": row["b"], "url": row["url"], "color": SECTION_COLOURS["note"], "code": ""} for row in rows],
         "cite": " · ".join(sources),
         "cta": call_to_action(persona, starter, sandbox_url),
         "unsubscribe_url": stop_url,

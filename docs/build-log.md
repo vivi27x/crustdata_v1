@@ -295,6 +295,15 @@ Tests passed while these were wrong. We found them by reading real output and ru
 - **Trade-off:** owner IDs left the emailed SQL, so sample rows have no owner on a real project. The sandbox assigns two sample owners after running that SQL unchanged, and says so.
 - **Not tested:** Outlook itself. Phones still wrap some lines, cleanly, with no sideways scrolling.
 
+### Designing the email
+We listed what every onboarding email does, then pushed four ideas away from it: fuse the features with the code, deliver the work as a pull request, strip it down to a note from an engineer, and put the result first. We built all four as working emails on one invented company and chose the first, a blueprint where each pick sits on the lines it adds. Building it for real showed the preview had a flaw: the vector section came after the table that needs the extension, so running it top to bottom would fail. The sections now follow the order the SQL runs in, and a test holds that.
+
+### A merge that broke the agent without breaking a test
+- **Problem:** merging agent v2 left `profile_agent/agent.py` with a syntax error. A conflict kept the old top half of the file and lost the new prompts, and all our tests passed, because they replace the agent with a stub. Every signup the name check missed would have fallen back, flagged, to the basic builder.
+- **Worked:** restoring the author's file, then a real run through the app.
+- **Added:** a test that imports the real agent package, which would have caught this.
+- **Also found:** v2 wrote people's X posts into Recent activity, which Claude reads. Posts are now filtered out with the GitHub trail, and the refused `/person/identify` call is gone.
+
 ### A bug that looked like a data gap
 One signup seemed to be missed by our name check. It wasn't: the agent's report left the fields blank, and the blanks overwrote what our search had found, which dropped the person to asking. Blanks now keep what we knew, when both found the same person.
 

@@ -27,6 +27,7 @@ No one steps in between the signup and the finished work:
 5. **Does the work:** for Supabase, a starter: SQL named after their company, written by our code from Claude's spec. For Crustdata, a search built from fixed templates, with every value checked against autocomplete. It widens the search if results are thin, and says so in the email.
 6. **Delivers** the work, the code that produced it, and a sandbox where one click runs it. The Supabase sandbox is real Postgres with pgvector in their browser, with no login.
 7. **Routes** high-fit accounts to sales with a credit estimate whose assumptions are printed.
+8. **Stays useful:** founders and CEOs of startups get a Crustdata watch on their profile and company. A strong change, such as a funding round, leads to one cited email at most, with a stop link. Real watches stay planned until `WATCH_LIVE=true`, because each change costs 5 credits.
 
 It asks the signup only when the answer would change the result, and it goes to a person only for exceptions: repeats, disposable domains and competitors.
 
@@ -162,12 +163,12 @@ The full record is in [docs/build-log.md](docs/build-log.md).
 - The test matrix runs 21 signups, including messy input.
 - Real signups ran through the live API and Claude, and we read every email. That caught what tests couldn't: reasons cut off mid-sentence, an opening claiming setup that never happened, results described as more specific than the search was, and an ATS vendor's customer jobs read as its own.
 
-**What we left out:** resuming after a crash, a person's approve button on the human queue, watchers for follow-up, and multi-tenant accounts.
+**What we left out:** resuming after a crash, a person's approve button on the human queue, and multi-tenant accounts.
 
 **What comes next:**
 1. Resume a run after a crash, and guarantee an email is never sent twice.
 2. Measure which first results lead to a second call, and feed that back into each vendor's persona.
-3. Follow up with watchers when a signup's company starts hiring or raises money.
+3. Turn on live watches once a public webhook URL exists, and extend them to hiring signals.
 
 **Where this is heading:** today's agent does the first proof of concept. Once it can see what each customer does next, it can keep doing that job through the whole account, and a person steps in only for the deals that need one.
 
@@ -187,6 +188,9 @@ The probe checks our assumptions against the real API and prints the table for `
 | `VENDOR_PERSONA` | The company to run as: a file in `app/personas/` |
 | `PROFILE_BUILDER` | `basic`, or `react` to run the profile agent |
 | `FAST_PATH` | `true` by default: a clear name match skips the agent |
+| `WATCH_FOUNDERS` | `true` by default: founders and CEOs of startups get a watch |
+| `WATCH_LIVE` | `false` by default: real watches are only planned, because each change costs 5 credits |
+| `WATCH_POLL_S` | Seconds between reading watch runs. `0` leaves it to the dashboard's button |
 | `ANTHROPIC_API_KEY`, `LLM_MODEL` | Claude. Without a key, the rules classifier runs |
 | `ANTHROPIC_WORKSPACE_ID` | Only for a key that isn't scoped to a workspace |
 | `EMAIL_LIVE`, `EMAIL_API_KEY`, `EMAIL_FROM`, `EMAIL_ALLOWLIST` | Resend. Real sends go only to allowlisted addresses |

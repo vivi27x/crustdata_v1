@@ -70,7 +70,7 @@ Deterministic and shown with its inputs, for example: searches per month = open 
 | recruiting and gtm playbooks done well; academic; student; unknown | investor playbook (stretch) |
 | Autocomplete snapping and relax-on-empty | Custom MCP config with 3 prompts (link the standard MCP, `https://mcp.crustdata.com/mcp`) |
 | Email with results and curl/Python | Raw vs rounded credit display (just sum `X-Credits-Used`) |
-| Sandbox with 2-3 pills | Error auto-healer and watcher follow-ups (at most a "simulate a stalled user" button) |
+| Sandbox with 2-3 pills; founder watch (real watches stay planned until `WATCH_LIVE=true`) | Error auto-healer |
 | Slack card with the credit estimate | Docs code-block personalisation, CRM sync, batch identify |
 | Starter SQL and sandbox buttons | Company homepage fetch (tried: over 6 s, and the emails were specific without it), creating real Supabase projects |
 | Dashboard: call log, email preview, Slack card, statuses | |

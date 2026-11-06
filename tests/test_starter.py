@@ -358,7 +358,7 @@ def test_a_legal_suffix_stays_out_of_the_button():
 
 
 def test_no_company_still_reads_well():
-    label = email_view._call_to_action(SUPABASE, {"company": ""}, "http://x")[0]["label"]
+    label = email_view.call_to_action(SUPABASE, {"company": ""}, "http://x")[0]["label"]
     assert label == "Run your starter in your browser"
 
 

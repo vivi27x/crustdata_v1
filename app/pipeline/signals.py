@@ -19,6 +19,7 @@ import yaml
 from app.llm import STRENGTHS, LLMFailure, LLMSignal
 from app.models import Company, Evidence, Person, Pick, Reason
 from app.pipeline import profile_doc
+from app.pipeline.email_view import call_to_action
 from app.personas import VendorPersona
 
 ACTIVITY = "Recent activity"
@@ -290,7 +291,10 @@ async def judge(
 # ---- The email ----
 
 
-def email_context(judgement: Judgement, persona: VendorPersona, stop_url: str) -> dict[str, Any]:
+def email_context(
+    judgement: Judgement, persona: VendorPersona, stop_url: str,
+    starter: dict[str, Any] | None = None, sandbox_url: str = "",
+) -> dict[str, Any]:
     rows = []
     for pick in judgement.picks:
         service = persona.service(pick.service)
@@ -322,7 +326,7 @@ def email_context(judgement: Judgement, persona: VendorPersona, stop_url: str) -
             "footer_url": persona.cta_url,
         } if rows else None,
         "cite": " · ".join(sources),
-        "cta": [{"label": persona.cta_label or "Get started", "url": persona.cta_url, "primary": "1"}] if persona.cta_url else [],
+        "cta": call_to_action(persona, starter, sandbox_url),
         "unsubscribe_url": stop_url,
     }
 

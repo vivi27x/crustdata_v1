@@ -306,8 +306,12 @@ async def maybe_email(s: Services, signup: dict[str, Any], event: dict[str, Any]
         judgement.get("subject", ""), _reason(judgement["opening"]),
         [Pick(p["service"], _reason(p)) for p in judgement.get("picks", [])],
     )
-    stop_url = f"{s.settings.app_base_url}/watch/stop/{signup.get('stop_token', '')}"
-    context = signals.email_context(restored, persona, stop_url)
+    base = s.settings.app_base_url
+    token = signup.get("sandbox_token")  # If they have a starter, it's still their best next step.
+    sandbox_url = f"{base}/sandbox/{token}" if token and signup.get("starter") else ""
+    context = signals.email_context(
+        restored, persona, f"{base}/watch/stop/{signup.get('stop_token', '')}", signup.get("starter"), sandbox_url
+    )
     subject = context["hero"]["title"]
     html = deliver.env.get_template("email/t8_signal.html").render(**context)
     result = await s.mailer.send(to, subject, html)

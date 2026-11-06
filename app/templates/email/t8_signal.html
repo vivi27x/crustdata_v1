@@ -3,6 +3,6 @@
 {% block body %}{% import "email/_ui.html" as ui %}
 {{ ui.hero(hero) }}
 {% if card %}{{ ui.card(card) }}{% endif %}
-{% if cite %}<p style="margin:8px 0 18px;{{ S.small }}">Based on: {{ cite }}</p>{% endif %}
+{% if cite %}<p style="margin:8px 0 18px;{{ S.small }}">Tailored from: {{ cite }}</p>{% endif %}
 {% if cta %}{{ ui.buttons(cta) }}{% endif %}
 {% endblock %}

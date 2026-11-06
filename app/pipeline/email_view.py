@@ -60,7 +60,7 @@ def citations(decision: Decision) -> str:
     return " · ".join(sources)
 
 
-def _call_to_action(persona: VendorPersona, starter: dict[str, Any] | None, sandbox_url: str) -> list[dict[str, str]]:
+def call_to_action(persona: VendorPersona, starter: dict[str, Any] | None, sandbox_url: str) -> list[dict[str, str]]:
     """With a starter, the next step is running it. Otherwise it's the vendor's own way in."""
     if starter and sandbox_url:
         company = starter.get("company")
@@ -106,7 +106,7 @@ def feature_match(
             "footer_url": persona.cta_url,
         } if rows else None,
         "cite": citations(decision),
-        "cta": _call_to_action(persona, starter, sandbox_url),
+        "cta": call_to_action(persona, starter, sandbox_url),
         "starter": _starter_block(persona, starter),
         "sandbox_url": sandbox_url,
         "intent_url": intent_url,

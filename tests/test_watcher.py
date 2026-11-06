@@ -7,9 +7,12 @@ import pytest
 from app import db
 from app.llm import LLMFailure, LLMPick, LLMReason, LLMSignal
 from app.models import Company, Person
+from app.personas import load_personas
 from app.pipeline import founders, profile_doc, signals, watcher
 from app.pipeline.run import process_signup
 from tests.conftest import make_settings
+
+SUPABASE = load_personas()["supabase"]
 
 
 async def run(services, email, name, persona="crustdata"):
@@ -216,7 +219,7 @@ async def test_strong_relevant_signal_is_emailed_with_citations(services):
     assert event["status"] == "done" and event["email_status"] == "rendered"
     html = event["email_html"]
     assert "https://supabase.com/docs/guides/database/overview" in html, "links come from the persona"
-    assert "Based on: public company data" in html
+    assert "Tailored from: public company data" in html
     assert f"/watch/stop/{db.get_signup(signup['id'])['stop_token']}" in html
     assert "watch" not in event["judgement"]["opening"]["claim"].lower()
 
@@ -297,3 +300,14 @@ async def test_stop_cancels_the_watches_and_the_emails(services):
     assert services.client.transport.watches.items[company["crustdata_id"]]["status"] == "cancelled"
     await watcher.enroll(services, signup["id"])
     assert {w["status"] for w in db.list_watches(signup_id=signup["id"])} == {"cancelled"}, "stopping is final"
+
+
+def test_a_founder_with_a_starter_is_sent_back_to_it():
+    judgement = signals.Judgement("strong", True, 0.9, None, "llm", "Next step")
+    context = signals.email_context(judgement, SUPABASE, "http://x/stop", {"company": "Acme"}, "http://x/sandbox/tok")
+    assert context["cta"] == [{"label": "Run Acme's starter in your browser", "url": "http://x/sandbox/tok", "primary": "1"}]
+
+
+def test_a_founder_without_one_keeps_the_vendors_own_link():
+    judgement = signals.Judgement("strong", True, 0.9, None, "llm", "Next step")
+    assert signals.email_context(judgement, SUPABASE, "http://x/stop")["cta"][0]["url"] == SUPABASE.cta_url

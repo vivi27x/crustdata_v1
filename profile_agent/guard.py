@@ -7,13 +7,9 @@ each script first and deny it with a reason Claude sees and can act on.
 
 from __future__ import annotations
 
-import json
 import re
 import urllib.parse
-import urllib.request
 from dataclasses import dataclass
-
-from profile_agent.config import CRUSTDATA_API_URL, CRUSTDATA_API_VERSION
 
 # People-search and contact-broker sites: they sell contact data and often merge namesakes.
 # LinkedIn forbids scraping, and Crustdata already covers it.
@@ -58,19 +54,6 @@ REASONS = {
 }
 
 
-def balance(api_key: str) -> float | None:
-    """The account balance from /account/credits, which is free. None if it can't be read."""
-    request = urllib.request.Request(
-        f"{CRUSTDATA_API_URL}/account/credits",
-        headers={"Authorization": f"Bearer {api_key}", "x-api-version": CRUSTDATA_API_VERSION},
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=20) as response:
-            return float(json.load(response)["account"]["credits"])
-    except Exception:  # noqa: BLE001 - a missing balance must not crash the run; the cap falls back to reported spend.
-        return None
-
-
 @dataclass
 class Verdict:
     allowed: bool
@@ -78,33 +61,7 @@ class Verdict:
     tools: list[str]
 
 
-@dataclass
-class Budget:
-    api_key: str
-    cap: float
-    start: float | None = None
-    spent: float = 0.0
-    # The balance is account-wide, so runs that share a key at the same time must count reported spend instead.
-    use_balance: bool = True
-
-    def begin(self) -> None:
-        self.start = balance(self.api_key) if self.use_balance else None
-
-    def refresh(self, reported: float | None = None) -> float:
-        """Spend so far, from the real balance when we can read it, else from what the script reported."""
-        now = balance(self.api_key) if self.use_balance else None
-        if self.start is not None and now is not None:
-            self.spent = round(self.start - now, 4)
-        elif reported is not None:
-            self.spent = round(self.spent + reported, 4)
-        return self.spent
-
-    @property
-    def remaining(self) -> float:
-        return max(0.0, round(self.cap - self.spent, 4))
-
-
-def check_script(code: str, budget: Budget, dry_run: bool) -> Verdict:
+def check_script(code: str) -> Verdict:
     tools = [m.group(2) for m in CALL.finditer(code)]
     if len(tools) != len(ANY_CALL.findall(code)):
         return Verdict(False, "Every callTool must name its tool as a string literal, such as callTool('person_search', …), so the guard can check it.", tools)
@@ -117,13 +74,4 @@ def check_script(code: str, budget: Budget, dry_run: bool) -> Verdict:
             return Verdict(False, f"Blocked {name}: not on this agent's allowlist. Allowed: {', '.join(sorted(ALLOWED))}.", tools)
     if CONTACT_FIELD.search(code):
         return Verdict(False, "Blocked: the script asks for contact fields (emails, phones). Contact data is out of scope; contact.has_* flags are fine.", tools)
-    if not dry_run and budget.remaining <= 0:
-        return Verdict(False, f"Blocked: the credit cap of {budget.cap} is used up ({budget.spent} spent). Record what you have and finish.", tools)
     return Verdict(True, "", tools)
-
-
-def reported_credits(text: str) -> float | None:
-    """The run's own spend from an execute result ("credits": n), if present."""
-    # The result arrives as JSON inside a JSON string, so the quotes may be escaped: credits\":1.5
-    match = re.search(r'credits\\*"\s*:\s*([0-9.]+)', text)
-    return float(match.group(1)) if match else None

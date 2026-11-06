@@ -16,16 +16,15 @@ def main() -> None:
     parser = argparse.ArgumentParser(prog="profile_agent", description="Build user.md for a signup from their name and email")
     parser.add_argument("--email", required=True)
     parser.add_argument("--name")
-    parser.add_argument("--effort", choices=["low", "medium", "high", "xhigh", "max"], help="Claude effort (default: medium)")
-    parser.add_argument("--max-credits", type=float, help="Crustdata credit cap for this run (default: 10)")
+    parser.add_argument("--no-cache", action="store_true", help="Fetch company data fresh instead of using the cache")
     parser.add_argument("--max-usd", type=float, help="Claude spend cap for this run (default: 5)")
     args = parser.parse_args()
 
-    config = settings(effort=args.effort, max_credits=args.max_credits, max_usd=args.max_usd)
+    config = settings(max_usd=args.max_usd, use_cache=False if args.no_cache else None)
     agent = ProfileAgent(config, args.email, args.name)
-    print(f"Profiling {args.email} (effort {config.effort}, cap {config.max_credits} credits, ${config.max_usd})")
+    print(f"Profiling {args.email} (research {config.research_model}, write {config.write_model})")
     run = asyncio.run(agent.run())
-    print(f"\n{run['status']} in {run['seconds']}s · {run['crustdata_credits']} Crustdata credits · ${run['claude_usd'] or 0:.2f} Claude")
+    print(f"\n{run['status']} in {run['seconds']}s {run['timings']} · {run['crustdata_credits']} Crustdata credits · ${run['claude_usd'] or 0:.2f} Claude")
     print(f"user.md: {run['user_md']}" if run["user_md"] else f"Error: {run['error']}")
 
 

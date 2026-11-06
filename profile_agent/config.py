@@ -13,6 +13,7 @@ PACKAGE = Path(__file__).resolve().parent
 ROOT = PACKAGE.parent
 DOMAIN_LISTS = ROOT / "app" / "data"
 OUTPUT_DIR = PACKAGE / "output"
+CACHE_DIR = PACKAGE / "cache"
 
 CRUSTDATA_MCP_URL = "https://install.crustdata.com/mcp"
 CRUSTDATA_API_URL = "https://api.crustdata.com"
@@ -25,11 +26,13 @@ load_dotenv(ROOT / ".env")
 class Settings:
     crustdata_api_key: str
     anthropic_workspace_id: str
-    model: str
-    effort: str
-    max_credits: float
+    research_model: str     # fills gaps from the web: mostly mechanical, so a lighter model
+    research_effort: str
+    write_model: str        # writes user.md from everything gathered
+    write_effort: str
     max_usd: float
     max_turns: int
+    use_cache: bool
 
 
 def settings(**overrides: object) -> Settings:
@@ -42,12 +45,16 @@ def settings(**overrides: object) -> Settings:
         "crustdata_api_key": key,
         # Only needed for an Anthropic key that isn't scoped to a workspace.
         "anthropic_workspace_id": os.environ.get("ANTHROPIC_WORKSPACE_ID", ""),
-        "model": os.environ.get("PROFILE_MODEL", "claude-opus-5-5"),
-        "effort": os.environ.get("PROFILE_EFFORT", "medium"),
-        "max_credits": float(os.environ.get("PROFILE_MAX_CREDITS", "10")),
+        "research_model": os.environ.get("PROFILE_RESEARCH_MODEL", "claude-sonnet-5-5"),
+        "research_effort": os.environ.get("PROFILE_RESEARCH_EFFORT", "low"),
+        "write_model": os.environ.get("PROFILE_WRITE_MODEL", "claude-opus-5-5"),
+        "write_effort": os.environ.get("PROFILE_WRITE_EFFORT", "medium"),
         "max_usd": float(os.environ.get("PROFILE_MAX_USD", "5")),
-        "max_turns": int(os.environ.get("PROFILE_MAX_TURNS", "60")),
+        "max_turns": int(os.environ.get("PROFILE_MAX_TURNS", "40")),
+        "use_cache": os.environ.get("PROFILE_CACHE", "1") != "0",
     }
+    # The pipeline (app/pipeline/react_profiles.py) still passes max_credits; there is no cap any more.
+    overrides.pop("max_credits", None)
     values.update({k: v for k, v in overrides.items() if v is not None})
     return Settings(**values)  # type: ignore[arg-type]
 

@@ -26,7 +26,7 @@ from app.models import (
 )
 from app.pipeline import classify as classify_module
 from app.personas import Segment, VendorPersona
-from app.pipeline import deliver, gates, profile_doc, profiles, query, route, starter
+from app.pipeline import deliver, gates, profile_doc, profiles, query, route, starter, watcher
 from app.pipeline.classify import default_slots, is_researcher, is_student
 from app.pipeline.context import add_context, build_evidence
 from app.playbooks.defaults import FALLBACK_COUNTRY
@@ -161,6 +161,7 @@ def summary(signup: dict[str, Any]) -> dict[str, Any]:
         "sandbox_credits": round(db.credits_for(signup["id"], kind="sandbox"), 2),
         "ttfr_ms": signup.get("ttfr_ms"),
         "fallback": signup.get("fallback_reason", ""),
+        "founder": bool(signup.get("high_value")),
         "created_at": signup["created_at"],
     }
 
@@ -465,6 +466,7 @@ async def _guarded(s: Services, signup_id: str, work: Any) -> None:
 
 async def process_signup(s: Services, signup_id: str) -> None:
     await _guarded(s, signup_id, run_signup(s, signup_id))
+    await watcher.enroll(s, signup_id)  # After their email: a founder's watch never delays it.
 
 
 # ---- The second chance: an intent button or a "wrong guess?" click ----
@@ -505,6 +507,7 @@ async def run_intent(s: Services, signup_id: str, choice: str) -> None:
 
 async def process_intent(s: Services, signup_id: str, choice: str) -> None:
     await _guarded(s, signup_id, run_intent(s, signup_id, choice))
+    await watcher.enroll(s, signup_id)
 
 
 # ---- The sandbox pill: the signup's second call ----

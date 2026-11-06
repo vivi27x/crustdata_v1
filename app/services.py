@@ -28,6 +28,7 @@ class Services:
     reports_in_progress: int = 0
     tasks: set[asyncio.Task] = field(default_factory=set)
     pill_locks: dict[str, asyncio.Lock] = field(default_factory=dict)
+    watch_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
     def spawn(self, coroutine: Coroutine) -> asyncio.Task:
         task = asyncio.create_task(coroutine)

@@ -24,6 +24,7 @@
   <span class="mode-item">Classifier: {{ mode.llm }}</span>
   <span class="mode-item">Email: {{ "real" if mode.email_live else "shown here only" }}</span>
   <span class="mode-item">Slack: {{ "real" if mode.slack_live else "shown here only" }}</span>
+  <span class="mode-item">Founder watch: {{ mode.watch }}</span>
   <details class="drills">
     <summary>Failure drills</summary>
     <div class="drill-buttons">
@@ -75,11 +76,13 @@
         <button data-tab="sandbox" role="tab">Sandbox</button>
         <button data-tab="sales" role="tab">Sales card</button>
         <button data-tab="why" role="tab">Reasoning</button>
+        <button data-tab="watch" role="tab">Watch</button>
       </div>
       <div id="tab-email" class="tab-body"></div>
       <div id="tab-sandbox" class="tab-body" hidden></div>
       <div id="tab-sales" class="tab-body" hidden></div>
       <div id="tab-why" class="tab-body" hidden></div>
+      <div id="tab-watch" class="tab-body" hidden></div>
     </div>
   </section>
 

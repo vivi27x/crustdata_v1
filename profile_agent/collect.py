@@ -2,7 +2,7 @@
 
 Background  Crustdata web search and news search on the name plus the email's domain. They are the
             slowest calls (10 to 30 s), so they start first and run alongside both waves.
-Wave 1      email lookup, person_identify, company_identify (email domain and its parent), and
+Wave 1      email lookup, company_identify (email domain and its parent), and
             person_search: name plus the email's domain as current employer. If that finds nobody,
             person_search on name plus the email-domain organisation's name, as current employer
             and (for academic emails) as current school.
@@ -219,11 +219,10 @@ def wave1(c: Collected, use_cache: bool) -> None:
     }
     jobs = [
         lambda: source("email_lookup", f"email_lookup({email})", lambda: email_lookup(email)),
-        lambda: client.post("person_identify", "/person/identify", {"emails": [email]}),
         lambda: client.post("person_search", "/person/search", search_body),
         *[(lambda d=d: identify_company(d)) for d in domains],
     ]
-    lookup, identify, search, *companies = parallel(jobs)
+    lookup, search, *companies = parallel(jobs)
     c.sources.append(lookup)
 
     for d, call in zip(domains, companies):
@@ -233,16 +232,7 @@ def wave1(c: Collected, use_cache: bool) -> None:
             c.company_name = (match.get("basic_info") or {}).get("name") or ""
             break
 
-    # 1. An identify match on the exact email beats everything.
-    rows = []
-    for row in identify.output if isinstance(identify.output, list) else []:
-        for m in (row or {}).get("matches") or []:
-            if m.get("person_data"):
-                rows.append(m["person_data"])
-    if len(rows) == 1:
-        c.person, c.match, c.match_note = rows[0], "identify", "person_identify matched this exact email"
-        return
-    # 2. Exactly one person with this name whose current employer is the email's domain.
+    # 1. Exactly one person with this name whose current employer is the email's domain.
     found = by_domain(profiles(search), name, domain)
     if len(found) == 1:
         c.person, c.match = found[0], "domain"

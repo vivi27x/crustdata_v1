@@ -129,7 +129,7 @@ name + email
    │
    ├─ 1. Collect (code, no model, about 5 to 10 s)
    │     background:  Crustdata web search + news search (slow, capped at 25 s each)
-   │     wave 1:      email lookup, person_identify, company_identify, person_search
+   │     wave 1:      email lookup, company_identify, person_search
    │     wave 2:      person_enrich, company_enrich*, job_search*, posts by person and employer*,
    │                  GitHub profile tied to the email          (* from the company cache when fresh)
    │     wave 3:      GitHub profiles from person_enrich, and the homepages they or Crustdata name
@@ -149,7 +149,6 @@ name + email
 Code makes every Crustdata call itself, over the REST API, so no model time goes on planning them.
 
 How the person is matched (`collect.py`), in order:
-1. `person_identify` on the exact email, if it returns a match. On the current key it returns a 403.
 2. `person_search`: the name plus the email's domain as current employer. It counts as a match only when exactly one profile fits.
 3. If nobody fits: the name plus the email-domain organisation's name, as current employer and, for an academic email, as current school. Many profiles have no employer domain; CMU's, for example, has none.
 4. Otherwise the match is ambiguous or not found, and the researcher decides.

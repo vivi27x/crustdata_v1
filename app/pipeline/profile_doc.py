@@ -43,6 +43,7 @@ DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]*\w")
 PHONE = re.compile(r"(?<![\d-])\+\d[\d\s().-]{7,}\d|\b\d{10}\b")
 PERSONAL_TRAIL = re.compile(r"\b(github|gitlab|commits?|gravatar)\b", re.I)
+PERSONAL_SOURCE = re.compile(r"github|(?<![\w-])x\.com\b|twitter\.com|\btweet", re.I)
 
 
 class ReportError(ValueError):
@@ -155,8 +156,10 @@ def parse(text: str, email: str) -> Report:
 
 
 def _is_personal_trail(fact: Fact) -> bool:
-    """Commit history tied to an address proves identity. It isn't something to say to someone."""
-    return fact.source == "email_lookup" or "github" in f"{fact.field} {fact.text}".lower()
+    """Commit history proves identity, and posts are their own words. Neither is something to say to them."""
+    if fact.source in ("email_lookup", "social_post_search"):
+        return True
+    return bool(PERSONAL_SOURCE.search(f"{fact.source} {fact.field} {fact.text}"))
 
 
 def evidence_rows(report: Report) -> list[dict[str, str]]:

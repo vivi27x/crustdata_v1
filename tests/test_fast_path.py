@@ -120,6 +120,33 @@ def test_commit_history_stays_out_of_the_summary():
     assert profile_doc.work_summary(text) == "Staff Engineer at Acme, building storage; Bengaluru based."
 
 
+@pytest.mark.parametrize("fact", [
+    profile_doc.Fact("Posted about their weekend trip", "web", "https://x.com/someone/status/1", "2026-11-01"),
+    profile_doc.Fact("Posted about their weekend trip", "web", "https://www.twitter.com/someone/status/1"),
+    profile_doc.Fact("Recent tweet about hiring", "web_search", "query"),
+    profile_doc.Fact("A post about a conference", "social_post_search", "post.text"),
+    profile_doc.Fact("271 commits", "email_lookup", "github"),
+], ids=["x", "twitter", "tweet", "post search", "commits"])
+def test_their_own_posts_never_reach_claude(fact):
+    assert profile_doc._is_personal_trail(fact)
+
+
+@pytest.mark.parametrize("fact", [
+    profile_doc.Fact("Raised a seed round", "web", "https://techcrunch.com/a"),
+    profile_doc.Fact("Launched a new product", "web", "https://netflix.com/news"),
+    profile_doc.Fact("Staff Engineer", "person_search", "experience.current"),
+], ids=["press", "domain ending in x.com", "work fact"])
+def test_work_facts_still_do(fact):
+    assert not profile_doc._is_personal_trail(fact)
+
+
+def test_the_real_agent_package_imports():
+    """Everything else stubs the agent, so without this a broken file passes every test."""
+    from profile_agent.agent import ProfileAgent
+
+    assert ProfileAgent
+
+
 # ---- The sales brief ----
 
 
